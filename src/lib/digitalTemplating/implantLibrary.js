@@ -376,7 +376,149 @@ const ZIMMER_KNEE_SVG_LIBRARY = [
  *
  * @type {ImplantLibraryItem[]}
  */
+const HIP_STEM_FAMILIES = [
+  {
+    id: "actis",
+    brand: "DePuy Synthes",
+    system: "Actis",
+    folder: "Actis",
+    filePrefix: "Actis_Size_",
+    sizes: ["0", "1", "2", "3", "4", "5", "6", "7", "8"],
+  },
+  {
+    id: "bc1-cemented",
+    brand: "Chunli",
+    system: "BC1 Cemented",
+    folder: "BC1_Cemented",
+    filePrefix: "Chunli_BC1_Size_",
+    sizes: ["9_and_10", "11_and_12", "13_and_14", "15"],
+  },
+  {
+    id: "be2-133h-cementless",
+    brand: "Chunli",
+    system: "BE2 133H Cementless",
+    folder: "BE2_133H_Cementless",
+    filePrefix: "Chunli_BE2_133H_Size_",
+    sizes: [
+      "6_and_7",
+      "8_and_9",
+      "10_and_11",
+      "12_and_13",
+      "14_and_15",
+      "16_and_17",
+      "18",
+    ],
+  },
+  {
+    id: "be2-133s-cementless",
+    brand: "Chunli",
+    system: "BE2 133S Cementless",
+    folder: "BE2_133S_Cementless",
+    filePrefix: "Chunli_BE2_133S_Size_",
+    sizes: [
+      "6_and_7",
+      "6.5_and_7.5",
+      "8_and_9",
+      "8.5_and_9.5",
+      "10_and_11",
+      "10.5_and_11.5",
+      "12_and_13",
+      "12.5_and_13.5",
+      "14_and_15",
+      "14.5_and_15.5",
+      "16_and_17",
+      "16.5_and_17.5",
+      "18",
+    ],
+    alternatives: [
+      { size: "12-13", suffix: "_Salinan", label: "12-13 (alternatif)" },
+    ],
+  },
+  {
+    id: "corail-standard",
+    brand: "DePuy Synthes",
+    system: "Corail Standard",
+    folder: "Corail_Standard",
+    filePrefix: "Corail_Standard_Size_",
+    sizes: ["8", "9", "10", "11", "12", "13", "14", "15", "16"],
+  },
+  {
+    id: "polarstem",
+    brand: "Smith+Nephew",
+    system: "Polarstem",
+    folder: "Polar",
+    filePrefix: "Polarstem_Size_",
+    sizes: ["0", "01", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"],
+  },
+  {
+    id: "summit",
+    brand: "DePuy Synthes",
+    system: "Summit",
+    folder: "Summit",
+    filePrefix: "Summit_Size_",
+    sizes: ["1", "2", "3", "4", "5", "6", "7", "8"],
+  },
+  {
+    id: "synergy",
+    brand: "Smith+Nephew",
+    system: "Synergy",
+    folder: "Synergy",
+    filePrefix: "Synergy_Size_",
+    sizes: ["8", "9", "10", "11", "12", "13", "14", "15", "16"],
+  },
+  {
+    id: "tri-lock",
+    brand: "DePuy Synthes",
+    system: "Tri-Lock",
+    folder: "Tri_Lock",
+    filePrefix: "Tri_Lock_Size_",
+    sizes: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+  },
+];
+
+const formatHipStemSize = (size) => size.replaceAll("_and_", "-");
+const slugifyHipStemSize = (size) =>
+  size.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+const HIP_STEM_LIBRARY = HIP_STEM_FAMILIES.flatMap((family) => {
+  const standardItems = family.sizes.map((fileSize) => {
+    const size = formatHipStemSize(fileSize);
+    return {
+      id: `hip-stem-${family.id}-${slugifyHipStemSize(size)}`,
+      brand: family.brand,
+      system: family.system,
+      sourceFolder: family.folder,
+      libraryGroup: family.folder.replaceAll("_", " "),
+      type: "stem",
+      size,
+      label: `${family.system} Size ${size}`,
+      imageSrc: `/${family.folder}/${family.filePrefix}${fileSize}.png`,
+      physicalSize: "A5",
+      transparentWhiteBackground: true,
+      implantViewMode: "ap",
+    };
+  });
+
+  const alternativeItems = (family.alternatives || []).map((alternative) => ({
+    id: `hip-stem-${family.id}-${slugifyHipStemSize(alternative.size)}-alternative`,
+    brand: family.brand,
+    system: family.system,
+    sourceFolder: family.folder,
+    libraryGroup: family.folder.replaceAll("_", " "),
+    type: "stem",
+    size: alternative.size,
+    label: `${family.system} Size ${alternative.label}`,
+    imageSrc: `/${family.folder}/${family.filePrefix}${alternative.size.replaceAll("-", "_and_")}${alternative.suffix}.png`,
+    physicalSize: "A5",
+    transparentWhiteBackground: true,
+    implantViewMode: "ap",
+  }));
+
+  return [...standardItems, ...alternativeItems];
+});
+
 const BASE_LIBRARY = [
+  ...HIP_STEM_LIBRARY,
   {
     id: "cup-trilogy",
     brand: "Zimmer",
@@ -818,7 +960,7 @@ export function getImplantLibraryItemsByType(
 
 export function groupImplantLibraryBySystem(items = LOCAL_IMPLANT_LIBRARY) {
   return items.filter(isImplantLibraryItemVisible).reduce((acc, item) => {
-    const key = item.system || "Lainnya";
+    const key = item.libraryGroup || item.system || "Lainnya";
     if (!acc[key]) acc[key] = [];
     acc[key].push(item);
     return acc;

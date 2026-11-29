@@ -24,6 +24,7 @@ import {
 } from "@/lib/uiTokens";
 import ThemeToggle from "@/components/ThemeToggle";
 import LayerNameInput from "@/components/LayerNameInput";
+import TkrProblemsGuide from "@/components/digitalTemplating/TkrProblemsGuide";
 import LogoutButton from "@/components/LogoutButton";
 import UserProfileBadge from "@/components/UserProfileBadge";
 import { useTheme } from "@/hooks/useTheme";
@@ -1581,6 +1582,7 @@ export default function XrayCalibrationWorkspace({
     foot: createPlanningSession(),
   }));
   const [simpleGuideModalOpen, setSimpleGuideModalOpen] = useState(false);
+  const [tkrProblemsGuideOpen, setTkrProblemsGuideOpen] = useState(false);
   const [templatingWizardOpen, setTemplatingWizardOpen] = useState(false);
   const [workflowOverlayDismissed, setWorkflowOverlayDismissed] =
     useState(false);
@@ -27230,6 +27232,7 @@ export default function XrayCalibrationWorkspace({
     library: () => setLibraryModalOpen(true),
     calibrate: () => openSimpleCalibrationModal(),
     tkaApproach: () => setTkaApproachModalOpen(true),
+    tkrProblems: () => setTkrProblemsGuideOpen(true),
     properties: openPlanningProperties,
     freeCut: activateCanvasFreeCut,
     implantLibrary: () => openSimpleImplantTemplateOverlay(),
@@ -34096,6 +34099,53 @@ export default function XrayCalibrationWorkspace({
                 </div>
               </div>
             </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+      <AnimatePresence>
+        {isSimpleUiMode && tkrProblemsGuideOpen ? (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[98] flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-sm sm:p-6"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                setTkrProblemsGuideOpen(false);
+              }
+            }}
+          >
+            <motion.section
+              initial={{ opacity: 0, y: 14, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.98 }}
+              transition={PANEL_SPRING}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="tkr-problems-dialog-title"
+              className="flex max-h-[92dvh] w-full max-w-[1080px] flex-col overflow-hidden rounded-xl border border-slate-600 bg-slate-900 shadow-2xl"
+            >
+              <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-700 px-4 py-3 sm:px-5">
+                <div>
+                  <h2 id="tkr-problems-dialog-title" className="text-sm font-bold text-slate-100 sm:text-base">
+                    Panduan TKA
+                  </h2>
+                  <p className="text-xs text-slate-400">Problem, evaluasi, dan opsi penanganan</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTkrProblemsGuideOpen(false)}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-600 text-slate-200 hover:bg-slate-800"
+                  aria-label="Tutup Panduan TKA"
+                  title="Tutup"
+                >
+                  <X size={18} />
+                </button>
+              </header>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                <TkrProblemsGuide embedded />
+              </div>
+            </motion.section>
           </motion.div>
         ) : null}
       </AnimatePresence>

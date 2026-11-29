@@ -9,6 +9,7 @@ import {
   ChevronsUp,
   ChevronsDown,
   Bone,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -3082,6 +3083,10 @@ export default function PlanningWorkspace({
         <button type="button" disabled={!hasImage} onClick={openPlanningLog}>
           <ClipboardList size={16} />
           Log Perencanaan
+        </button>
+        <button type="button" onClick={() => activate(actions.tkrProblems)}>
+          <BookOpen size={16} />
+          Panduan TKA
         </button>
         {onOpenAdvancedUi && (
           <button type="button" onClick={onOpenAdvancedUi}>

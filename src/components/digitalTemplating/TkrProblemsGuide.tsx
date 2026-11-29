@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -639,22 +639,107 @@ const SOLUTION_TYPE_STYLE: Record<Solution["type"], { bg: string; label: string;
 
 // ─── Animated SVG per problem ─────────────────────────────────────────────────
 
+function KneeAnatomy({
+  tibialMotion = false,
+  patellarMotion = false,
+}: {
+  tibialMotion?: false | "instability" | "varus";
+  patellarMotion?: boolean;
+}) {
+  const gradientId = useId().replace(/:/g, "");
+  return (
+    <g aria-hidden="true" strokeLinejoin="round" strokeLinecap="round">
+      <defs>
+        <linearGradient id={`${gradientId}-bone`} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#c5cbd2" />
+          <stop offset="0.48" stopColor="#f2f1eb" />
+          <stop offset="1" stopColor="#b6bec7" />
+        </linearGradient>
+        <linearGradient id={`${gradientId}-shaft`} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#b9c1c9" />
+          <stop offset="0.5" stopColor="#eeeDE7" />
+          <stop offset="1" stopColor="#abb5bf" />
+        </linearGradient>
+        <radialGradient id={`${gradientId}-patella`} cx="38%" cy="32%">
+          <stop offset="0" stopColor="#f6f4ee" />
+          <stop offset="1" stopColor="#aeb8c2" />
+        </radialGradient>
+      </defs>
+
+      {/* Distal femur with paired condyles and a visible intercondylar notch. */}
+      <path
+        d="M121 7 C123 31 120 53 115 73 C108 79 99 85 96 95 C92 107 99 119 111 121 C122 123 131 116 140 111 C149 116 158 123 169 121 C181 119 188 107 184 95 C181 85 172 79 165 73 C160 53 157 31 159 7 Z"
+        fill={`url(#${gradientId}-bone)`} stroke="#8c98a4" strokeWidth="1.7"
+      />
+      <path d="M128 13 C130 42 126 66 119 84 M152 13 C150 42 154 66 161 84" fill="none" stroke="#fff" strokeOpacity=".52" strokeWidth="2.2" />
+      <path d="M111 98 C117 91 126 91 134 98 M146 98 C154 91 163 91 169 98" fill="none" stroke="#778491" strokeOpacity=".72" strokeWidth="1.3" />
+      <path d="M132 111 Q140 103 148 111" fill="none" stroke="#687582" strokeWidth="1.6" />
+
+      {/* Tibial plateau and shaft. */}
+      <motion.g
+        style={{ transformOrigin: "140px 124px" }}
+        animate={
+          tibialMotion === "instability"
+            ? { x: [0, 3, 0, -3, 0], rotate: [0, 2, 0, -2, 0] }
+            : tibialMotion === "varus"
+              ? { rotate: [0, 5, 0] }
+              : undefined
+        }
+        transition={tibialMotion ? { duration: tibialMotion === "varus" ? 2.5 : 3.2, repeat: Infinity, ease: "easeInOut" } : undefined}
+      >
+        <path
+          d="M99 124 Q113 118 128 120 Q140 123 152 120 Q168 118 181 124 L176 137 Q166 142 158 147 L154 194 Q140 198 126 194 L122 147 Q114 142 104 137 Z"
+          fill={`url(#${gradientId}-shaft)`} stroke="#8c98a4" strokeWidth="1.7"
+        />
+        <path d="M110 127 Q125 124 138 127 M143 127 Q157 124 171 127" fill="none" stroke="#fff" strokeOpacity=".62" strokeWidth="2" />
+        <path d="M132 143 L135 188 M148 143 L145 188" fill="none" stroke="#fff" strokeOpacity=".32" strokeWidth="1.5" />
+        <path d="M140 122 L140 137" fill="none" stroke="#65717d" strokeOpacity=".75" strokeWidth="1.3" />
+
+        {/* Fibula remains lateral to the tibia and moves with the lower leg. */}
+        <path d="M184 137 Q191 130 198 135 Q203 140 198 147 L193 153 L190 190 Q185 194 180 190 L181 151 Q176 145 184 137 Z" fill={`url(#${gradientId}-bone)`} stroke="#8c98a4" strokeWidth="1.5" />
+      </motion.g>
+      <motion.g
+        animate={patellarMotion ? { x: [0, 7, 0, -4, 0] } : undefined}
+        transition={patellarMotion ? { duration: 2.8, repeat: Infinity, repeatDelay: 0.6, ease: "easeInOut" } : undefined}
+      >
+        <ellipse cx="140" cy="101" rx="10" ry="15" fill={`url(#${gradientId}-patella)`} stroke="#8995a1" strokeWidth="1.5" />
+        <path d="M136 91 Q140 88 144 91 M135 108 Q140 112 145 108" fill="none" stroke="#fff" strokeOpacity=".58" strokeWidth="1.4" />
+      </motion.g>
+      <path d="M91 121 Q140 115 189 121" fill="none" stroke="#a8b2bc" strokeOpacity=".45" strokeWidth="1" strokeDasharray="2 3" />
+    </g>
+  );
+}
+
+function FemoralComponent({ color }: { color: string }) {
+  return (
+    <path
+      d="M101 99 Q98 91 105 87 L116 83 L126 94 Q140 100 154 94 L164 83 L175 87 Q182 91 179 99 L175 105 Q166 111 155 106 Q140 101 125 106 Q114 111 105 105 Z"
+      fill={color}
+      fillOpacity=".72"
+      stroke={color}
+      strokeWidth="1.7"
+    />
+  );
+}
+
+function TibialComponent({ color }: { color: string }) {
+  return (
+    <g>
+      <path d="M99 122 Q115 118 128 120 Q140 122 152 120 Q168 118 181 122 L177 127 Q160 130 140 128 Q120 130 103 127 Z" fill={color} fillOpacity=".82" stroke={color} strokeWidth="1.4" />
+      <path d="M104 128 Q120 130 140 129 Q160 130 176 128 L173 133 Q158 135 140 134 Q122 135 107 133 Z" fill="#e2e8f0" fillOpacity=".88" stroke={color} strokeWidth="1" />
+      <path d="M132 134 L135 153 Q140 157 145 153 L148 134 Z" fill={color} fillOpacity=".82" stroke={color} strokeWidth="1.2" />
+      <path d="M104 125 Q122 128 140 127 Q158 128 176 125" fill="none" stroke="#f8fafc" strokeOpacity=".8" strokeWidth="1.2" />
+    </g>
+  );
+}
+
 function StiffnessAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      {/* Femur */}
-      <motion.rect x={cx-18} y={10} width={36} height={90} rx={8} fill="#6366f1" opacity={0.2}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
-      {/* Implant */}
-      <motion.rect x={cx-28} y={100} width={56} height={14} rx={4} fill="#6366f1" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      {/* Poly */}
-      <motion.rect x={cx-24} y={114} width={48} height={10} rx={3} fill="#a5b4fc" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      {/* Tibia */}
-      <motion.rect x={cx-18} y={124} width={36} height={60} rx={8} fill="#6366f1" opacity={0.15}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4, delay: 0.1 }} />
+      <KneeAnatomy />
+      <FemoralComponent color="#6366f1" />
+      <TibialComponent color="#6366f1" />
       {/* ROM arc — restricted (only ~60deg) */}
       <motion.path
         d={`M${cx},110 A60,60,0,0,1,${cx + 60 * Math.sin((60 * Math.PI) / 180)},${110 + 60 * (1 - Math.cos((60 * Math.PI) / 180))}`}
@@ -663,13 +748,8 @@ function StiffnessAnim() {
       />
       <text x={cx + 52} y={155} fontSize={9} fill="#6366f1" fontWeight={800}>60°</text>
       {/* Restricted label */}
-      <motion.rect x={cx + 36} y={100} width={52} height={14} rx={5} fill="#ef4444" opacity={0}
-        animate={{ opacity: 0.15 }} transition={{ delay: 0.8 }} />
       <text x={cx + 62} y={111} textAnchor="middle" fontSize={8} fill="#ef4444" fontWeight={700}
-        opacity={0}>
-        <animate attributeName="opacity" from="0" to="1" begin="0.8s" fill="freeze" />
-        ROM ↓
-      </text>
+        opacity={0.9}>ROM ↓</text>
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#6366f1" opacity={0.6} fontWeight={600}>Fleksi terbatas</text>
     </svg>
   );
@@ -679,28 +759,13 @@ function InstabilityAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      <motion.rect x={cx-18} y={10} width={36} height={80} rx={8} fill="#f97316" opacity={0.2}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
-      <motion.rect x={cx-28} y={90} width={56} height={12} rx={4} fill="#f97316" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      <motion.rect x={cx-24} y={102} width={48} height={10} rx={3} fill="#fdba74" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      {/* Tibia shifted laterally — valgus instability */}
-      <motion.rect x={cx-18} y={112} width={36} height={70} rx={8} fill="#f97316" opacity={0.15}
-        animate={{ x: [0, 22, 0, 22, 0] }}
-        transition={{ duration: 2, delay: 0.6, repeat: Infinity, repeatDelay: 1.5 }}
-      />
-      {/* Shift arrow */}
-      <motion.path d={`M${cx+20},140 L${cx+44},140`}
-        fill="none" stroke="#ef4444" strokeWidth={2.5} strokeLinecap="round"
-        initial={{ opacity: 0 }} animate={{ opacity: [0, 1, 0] }}
-        transition={{ duration: 1.5, delay: 0.6, repeat: Infinity, repeatDelay: 1.5 }}
-      />
-      <motion.path d={`M${cx+40},136 L${cx+46},140 L${cx+40},144`}
-        fill="none" stroke="#ef4444" strokeWidth={2} strokeLinecap="round"
-        initial={{ opacity: 0 }} animate={{ opacity: [0, 1, 0] }}
-        transition={{ duration: 1.5, delay: 0.65, repeat: Infinity, repeatDelay: 1.5 }}
-      />
+      <KneeAnatomy tibialMotion="instability" />
+      <FemoralComponent color="#f97316" />
+      <motion.g style={{ transformOrigin: `${cx}px 124px` }} animate={{ x: [0, 3, 0, -3, 0], rotate: [0, 2, 0, -2, 0] }} transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}>
+        <TibialComponent color="#f97316" />
+      </motion.g>
+      <motion.path d={`M${cx+22},111 Q${cx+38},116 ${cx+43},128`} fill="none" stroke="#ef4444" strokeWidth={2.2} strokeLinecap="round" strokeDasharray="4 3" animate={{ opacity: [0.35, 1, 0.35] }} transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }} />
+      <path d={`M${cx+22},106 Q${cx+27},100 ${cx+33},105}`} fill="none" stroke="#f97316" strokeWidth={2} />
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#f97316" opacity={0.6} fontWeight={600}>Tibial shift lateral</text>
     </svg>
   );
@@ -710,31 +775,25 @@ function AnteriorPainAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      <motion.rect x={cx-18} y={10} width={36} height={90} rx={8} fill="#ec4899" opacity={0.15}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
-      {/* Patella maltracking */}
-      <motion.ellipse cx={cx - 50} cy={100} rx={18} ry={13} fill="#ec4899" opacity={0.4}
-        animate={{ cx: [cx - 50, cx - 30, cx - 50] }}
-        transition={{ duration: 2, delay: 0.5, repeat: Infinity, repeatDelay: 1 }}
-      />
+      <KneeAnatomy patellarMotion />
+      <FemoralComponent color="#ec4899" />
+      <TibialComponent color="#ec4899" />
+      <path d="M140 84 C148 89 151 95 149 101 C147 107 143 111 140 117" fill="none" stroke="#ec4899" strokeWidth="1.6" strokeDasharray="3 3" />
       {/* Pain burst */}
-      {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => (
-        <motion.line key={i}
-          x1={cx - 50 + 22 * Math.cos((deg * Math.PI) / 180)}
-          y1={100 + 22 * Math.sin((deg * Math.PI) / 180)}
-          x2={cx - 50 + 32 * Math.cos((deg * Math.PI) / 180)}
-          y2={100 + 32 * Math.sin((deg * Math.PI) / 180)}
-          stroke="#ef4444" strokeWidth={1.5}
-          initial={{ opacity: 0 }} animate={{ opacity: [0, 0.9, 0] }}
-          transition={{ duration: 1, delay: 1.2 + i * 0.05, repeat: Infinity, repeatDelay: 2 }}
-        />
-      ))}
-      <motion.rect x={cx-26} y={100} width={52} height={12} rx={4} fill="#ec4899" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      <motion.rect x={cx-22} y={112} width={44} height={9} rx={3} fill="#f9a8d4" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      <motion.rect x={cx-18} y={121} width={36} height={66} rx={8} fill="#ec4899" opacity={0.12}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
+      <motion.g animate={{ x: [0, 7, 0, -4, 0] }} transition={{ duration: 2.8, repeat: Infinity, repeatDelay: 0.6, ease: "easeInOut" }}>
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => (
+          <motion.line key={i}
+            x1={cx + 13 * Math.cos((deg * Math.PI) / 180)}
+            y1={101 + 18 * Math.sin((deg * Math.PI) / 180)}
+            x2={cx + 19 * Math.cos((deg * Math.PI) / 180)}
+            y2={101 + 25 * Math.sin((deg * Math.PI) / 180)}
+            stroke="#ef4444" strokeWidth={1.5}
+            initial={{ opacity: 0 }} animate={{ opacity: [0, 0.85, 0] }}
+            transition={{ duration: 1, delay: 1.2 + i * 0.05, repeat: Infinity, repeatDelay: 2 }}
+          />
+        ))}
+      </motion.g>
+      <path d="M121 96 Q131 87 140 90 Q149 87 159 96" fill="none" stroke="#ec4899" strokeOpacity=".75" strokeWidth="2" strokeDasharray="3 3" />
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#ec4899" opacity={0.6} fontWeight={600}>Patella maltracking</text>
     </svg>
   );
@@ -744,24 +803,12 @@ function LooseningSvg() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      <motion.rect x={cx-18} y={10} width={36} height={80} rx={8} fill="#eab308" opacity={0.2}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
-      <motion.rect x={cx-28} y={90} width={56} height={12} rx={4} fill="#eab308" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      <motion.rect x={cx-22} y={102} width={44} height={9} rx={3} fill="#fde68a" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      {/* Tibial component — subsiding */}
-      <motion.rect x={cx-30} y={111} width={60} height={13} rx={4} fill="#eab308" opacity={0.5}
-        animate={{ y: [111, 118, 111] }}
-        transition={{ duration: 3, delay: 0.8, repeat: Infinity, repeatDelay: 1 }}
-      />
-      {/* Lucent line */}
-      <motion.rect x={cx-28} y={124} width={56} height={3} rx={1} fill="white" opacity={0}
-        animate={{ opacity: [0, 0.9, 0.9, 0] }}
-        transition={{ duration: 3, delay: 0.8, repeat: Infinity, repeatDelay: 1 }}
-      />
-      <motion.rect x={cx-18} y={127} width={36} height={60} rx={8} fill="#eab308" opacity={0.12}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
+      <KneeAnatomy />
+      <FemoralComponent color="#eab308" />
+      <motion.g animate={{ y: [0, 3, 0] }} transition={{ duration: 3, delay: 0.8, repeat: Infinity, repeatDelay: 1, ease: "easeInOut" }}>
+        <TibialComponent color="#eab308" />
+      </motion.g>
+      <motion.path d="M102 131 Q140 134 177 131" fill="none" stroke="#fff" strokeWidth={2} strokeDasharray="3 3" animate={{ opacity: [0.1, 0.9, 0.1] }} transition={{ duration: 3, delay: 0.8, repeat: Infinity, repeatDelay: 1 }} />
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#eab308" opacity={0.7} fontWeight={600}>Subsidence + lucent line</text>
     </svg>
   );
@@ -771,22 +818,17 @@ function PjiAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      <motion.rect x={cx-18} y={10} width={36} height={80} rx={8} fill="#ef4444" opacity={0.15}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
+      <KneeAnatomy />
       {/* Effusion / swelling */}
-      <motion.ellipse cx={cx} cy={108} rx={52} ry={28}
+      <FemoralComponent color="#ef4444" />
+      <TibialComponent color="#ef4444" />
+      <motion.ellipse cx={cx} cy={111} rx={35} ry={18}
         fill="#ef4444" opacity={0}
-        animate={{ opacity: [0, 0.12, 0.12, 0], rx: [40, 55, 55, 40] }}
+        animate={{ opacity: [0, 0.16, 0.16, 0], rx: [28, 38, 38, 28] }}
         transition={{ duration: 2.5, delay: 0.5, repeat: Infinity, repeatDelay: 0.5 }}
       />
-      <motion.rect x={cx-26} y={96} width={52} height={12} rx={4} fill="#ef4444" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      <motion.rect x={cx-22} y={108} width={44} height={9} rx={3} fill="#fca5a5" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      <motion.rect x={cx-18} y={117} width={36} height={70} rx={8} fill="#ef4444" opacity={0.12}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
       {/* Bacteria dots */}
-      {[[-30, 90], [30, 95], [-20, 115], [24, 112], [0, 88]].map(([dx, dy], i) => (
+      {[[-23, 105], [21, 108], [-16, 116], [15, 117], [0, 102]].map(([dx, dy], i) => (
         <motion.circle key={i} cx={cx + dx} cy={dy} r={3}
           fill="#ef4444"
           initial={{ scale: 0, opacity: 0 }}
@@ -803,31 +845,24 @@ function MalalignmentAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      {/* Mechanical axis — deviated */}
-      <motion.line x1={cx - 18} y1={10} x2={cx + 18} y2={185}
-        stroke="#14b8a6" strokeWidth={2} strokeDasharray="8 4" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }}
+      {/* The femoral axis ends at the joint; the tibial axis starts at that same point. */}
+      <line x1={cx} y1={10} x2={cx} y2={124} stroke="#14b8a6" strokeWidth={1.8} strokeDasharray="7 4" opacity={0.65} />
+      <line x1={cx} y1={124} x2={cx} y2={185} stroke="#94a3b8" strokeWidth={1.4} strokeDasharray="5 4" opacity={0.42} />
+      <motion.line
+        x1={cx} y1={124} x2={cx + 5.3} y2={185}
+        stroke="#14b8a6" strokeWidth={2} strokeDasharray="7 4" opacity={0.9}
+        style={{ transformOrigin: `${cx}px 124px` }}
+        animate={{ rotate: [0, 5, 0] }}
+        transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut" }}
       />
-      {/* Ideal axis */}
-      <motion.line x1={cx} y1={10} x2={cx} y2={185}
-        stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.3}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.3 }} transition={{ delay: 0.1 }}
-      />
-      <motion.rect x={cx-18} y={10} width={36} height={75} rx={8} fill="#14b8a6" opacity={0.18}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
-      {/* Tibial component — varus tilt */}
-      <motion.g animate={{ rotate: 5 }} style={{ transformOrigin: `${cx}px 110px` }}>
-        <rect x={cx-30} y={96} width={60} height={12} rx={4} fill="#14b8a6" opacity={0.55} />
-        <rect x={cx-24} y={108} width={48} height={9} rx={3} fill="#99f6e4" opacity={0.7} />
-        <rect x={cx-20} y={117} width={40} height={60} rx={8} fill="#14b8a6" opacity={0.15} />
+      <KneeAnatomy tibialMotion="varus" />
+      <FemoralComponent color="#14b8a6" />
+      <motion.g style={{ transformOrigin: `${cx}px 124px` }} animate={{ rotate: [0, 5, 0] }} transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut" }}>
+        <TibialComponent color="#14b8a6" />
       </motion.g>
-      {/* Angle arc */}
-      <motion.path d={`M${cx},96 L${cx},70 A26,26,0,0,1,${cx + 26 * Math.sin((5 * Math.PI) / 180)},${96 - 26 * Math.cos((5 * Math.PI) / 180)}`}
-        fill="none" stroke="#14b8a6" strokeWidth={1.5}
-        strokeDasharray="50" strokeDashoffset={50}
-        animate={{ strokeDashoffset: 0 }} transition={{ duration: 0.5, delay: 0.5 }}
-      />
-      <text x={cx + 18} y={80} fontSize={9} fill="#14b8a6" fontWeight={800}>5°</text>
+      <circle cx={cx} cy={124} r={3} fill="#f8fafc" stroke="#14b8a6" strokeWidth={1.5} />
+      <path d={`M${cx},108 A16,16 0 0 1 ${cx + 1.4},108.1`} fill="none" stroke="#14b8a6" strokeWidth={2} />
+      <text x={cx + 8} y={105} fontSize={8} fill="#14b8a6" fontWeight={800}>5°</text>
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#14b8a6" opacity={0.6} fontWeight={600}>Tibial varus malignment</text>
     </svg>
   );
@@ -837,25 +872,15 @@ function FractureAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      <motion.rect x={cx-18} y={10} width={36} height={85} rx={8} fill="#a855f7" opacity={0.18}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
+      <KneeAnatomy />
       {/* Fracture line */}
-      <motion.path d={`M${cx - 26},55 L${cx - 8},65 L${cx + 10},58 L${cx + 28},68`}
-        fill="none" stroke="#ef4444" strokeWidth={2.8}
-        strokeDasharray="70" strokeDashoffset={70}
-        animate={{ strokeDashoffset: 0 }} transition={{ duration: 0.55, delay: 0.4 }}
+      <motion.path d={`M${cx - 15},53 L${cx - 5},60 L${cx + 3},57 L${cx + 12},64`}
+        fill="none" stroke="#ef4444" strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round"
+        strokeDasharray="42" strokeDashoffset={42}
+        animate={{ strokeDashoffset: 0, x: [0, 1.5, 0] }} transition={{ strokeDashoffset: { duration: 0.55, delay: 0.4 }, x: { duration: 1.8, delay: 1.1, repeat: Infinity, ease: "easeInOut" } }}
       />
-      {/* Fragment displacement */}
-      <motion.rect x={cx - 18} y={10} width={36} height={44} rx={8} fill="#a855f7" opacity={0.22}
-        animate={{ x: [0, 6, 6], y: [0, 4, 4] }}
-        transition={{ duration: 0.4, delay: 1.0, times: [0, 0.5, 1] }}
-      />
-      <motion.rect x={cx-28} y={95} width={56} height={12} rx={4} fill="#a855f7" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      <motion.rect x={cx-22} y={107} width={44} height={9} rx={3} fill="#d8b4fe" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      <motion.rect x={cx-18} y={116} width={36} height={68} rx={8} fill="#a855f7" opacity={0.12}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
+      <FemoralComponent color="#a855f7" />
+      <TibialComponent color="#a855f7" />
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#a855f7" opacity={0.6} fontWeight={600}>Fraktur distal femur</text>
     </svg>
   );
@@ -865,34 +890,24 @@ function GapImbalanceAnim() {
   const W = 280, H = 200, cx = W / 2;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 160 }}>
-      <motion.rect x={cx-18} y={10} width={36} height={70} rx={8} fill="#22c55e" opacity={0.18}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.4 }} />
-      {/* Extension gap marker */}
-      <motion.rect x={cx-28} y={80} width={56} height={12} rx={4} fill="#22c55e" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.2 }} />
-      {/* Gap: tight extension */}
-      <motion.line x1={cx + 40} y1={80} x2={cx + 40} y2={92}
-        stroke="#22c55e" strokeWidth={2} strokeDasharray="12" strokeDashoffset={12}
+      <KneeAnatomy />
+      <FemoralComponent color="#22c55e" />
+      <TibialComponent color="#22c55e" />
+      {/* Joint-line markers compare the medial and lateral extension spaces. */}
+      <motion.line x1={cx + 43} y1={108} x2={cx + 43} y2={117}
+        stroke="#22c55e" strokeWidth={2} strokeDasharray="9" strokeDashoffset={9}
         animate={{ strokeDashoffset: 0 }} transition={{ duration: 0.3, delay: 0.4 }}
       />
-      <text x={cx + 46} y={89} fontSize={8} fill="#22c55e" fontWeight={800}>EXT</text>
-      {/* Poly — thin */}
-      <motion.rect x={cx-22} y={92} width={44} height={6} rx={2} fill="#86efac" opacity={0.7}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 0.3 }} />
-      <motion.rect x={cx-28} y={98} width={56} height={12} rx={4} fill="#22c55e" opacity={0.5}
-        initial={{ opacity: 0 }} animate={{ opacity: 0.5 }} transition={{ delay: 0.25 }} />
-      {/* Flexion gap — large */}
-      <motion.line x1={cx + 40} y1={110} x2={cx + 40} y2={150}
-        stroke="#f97316" strokeWidth={2} strokeDasharray="40" strokeDashoffset={40}
+      <text x={cx + 49} y={115} fontSize={7} fill="#22c55e" fontWeight={800}>EXT</text>
+      <motion.line x1={cx + 43} y1={120} x2={cx + 43} y2={135}
+        stroke="#f97316" strokeWidth={2} strokeDasharray="15" strokeDashoffset={15}
         animate={{ strokeDashoffset: 0 }} transition={{ duration: 0.5, delay: 0.5 }}
       />
-      <motion.line x1={cx+36} y1={110} x2={cx+44} y2={110} stroke="#f97316" strokeWidth={1.5}
+      <motion.line x1={cx+39} y1={120} x2={cx+47} y2={120} stroke="#f97316" strokeWidth={1.5}
         initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.9 }} />
-      <motion.line x1={cx+36} y1={150} x2={cx+44} y2={150} stroke="#f97316" strokeWidth={1.5}
+      <motion.line x1={cx+39} y1={135} x2={cx+47} y2={135} stroke="#f97316" strokeWidth={1.5}
         initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.9 }} />
-      <text x={cx + 46} y={133} fontSize={8} fill="#f97316" fontWeight={800}>FLX↑</text>
-      <motion.rect x={cx-18} y={150} width={36} height={40} rx={8} fill="#22c55e" opacity={0.12}
-        initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.3, delay: 0.15 }} />
+      <text x={cx + 49} y={131} fontSize={7} fill="#f97316" fontWeight={800}>FLX</text>
       <text x={cx} y={H - 6} textAnchor="middle" fontSize={8} fill="#22c55e" opacity={0.6} fontWeight={600}>Ext tight · Flx gap lebar</text>
     </svg>
   );
@@ -1106,7 +1121,7 @@ type FilterPhase = "all" | Phase;
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function TkrProblemsGuide() {
+export default function TkrProblemsGuide({ embedded = false }: { embedded?: boolean }) {
   const [selected, setSelected] = useState<string>(PROBLEMS[0].id);
   const [filterSeverity, setFilterSeverity] = useState<FilterSeverity>("all");
   const [filterPhase, setFilterPhase] = useState<FilterPhase>("all");
@@ -1123,7 +1138,7 @@ export default function TkrProblemsGuide() {
   const selectedVisible = filtered.some((p) => p.id === selected);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-100 via-white to-slate-50 p-4 sm:p-6 lg:p-8">
+    <div className={`${embedded ? "min-h-0" : "min-h-screen"} bg-gradient-to-br from-slate-100 via-white to-slate-50 p-3 sm:p-5 lg:p-6`}>
       <div className="max-w-5xl mx-auto">
 
         {/* Header */}

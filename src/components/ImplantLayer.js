@@ -139,7 +139,8 @@ export default function ImplantLayer({
     filteredItems[0] ||
     null;
   const systems = Object.keys(groupedItems);
-  const selectedSystem = selectedItem?.system || systems[0] || "";
+  const selectedSystem =
+    selectedItem?.libraryGroup || selectedItem?.system || systems[0] || "";
   const selectedSystemItems = groupedItems[selectedSystem] || [];
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const searchResults = useMemo(
