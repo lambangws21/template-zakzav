@@ -53,6 +53,7 @@ import CaseAccessGate from "./CaseAccessGate";
 import RichTextEditor, { richTextToPlainText } from "./RichTextEditor";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT } from "@/lib/googleSheetImageUtils";
+import { getCaseSizeMatch, normalizeSizeValue, parseSizeSelection } from "@/lib/preOpSizing.mjs";
 
 const STORAGE_KEY = "zakzav_patient_cases_v1";
 const APPS_SCRIPT_URL = DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT;
@@ -185,6 +186,8 @@ function snapshotSrc(url) {
 }
 
 function extractSizeNum(label) {
+  const range = String(label || "").match(/\b\d+(?:\.\d+)?\s*[-–—]\s*\d+(?:\.\d+)?\b/);
+  if (range) return null;
   const m = String(label || "").match(/\b(\d{1,3}(?:\.\d+)?)\b/);
   return m ? parseFloat(m[1]) : null;
 }
@@ -210,26 +213,27 @@ function buildPreOpSizeNum(session) {
 
 const PREOP_COMPONENTS = {
   tka: {
-    primary: { key: "femoral", label: "Femoral",    unit: "size", hint: "1–8" },
+    primary: { key: "femoral", label: "Femoral Component", unit: "size", hint: "1–8" },
     extras: [
-      { key: "tibial",  label: "Tibial",    unit: "size", hint: "1–8" },
+      { key: "tibial",  label: "Tibial Component", unit: "size", hint: "1–8" },
       { key: "insert",  label: "Insert PE", unit: "mm",   hint: "9–14" },
       { key: "stem",    label: "Stem",      unit: "size", hint: "—",   optional: true },
       { key: "patella", label: "Patella",   unit: "mm",   hint: "—",   optional: true },
     ],
   },
   tha: {
-    primary: { key: "cup",  label: "Cup",  unit: "mm",   hint: "44–66" },
+    primary: { key: "cup",  label: "Acetabular Cup", unit: "mm", hint: "44–66" },
     extras: [
-      { key: "head", label: "Head", unit: "mm",   hint: "22–36" },
-      { key: "stem", label: "Stem", unit: "size", hint: "1–8" },
+      { key: "nativeHead", label: "Native Femoral Head", unit: "mm", hint: "40–60", note: "Diameter anatomi pre-op" },
+      { key: "head", label: "Femoral Head (Implant)", unit: "mm", hint: "22–36" },
+      { key: "stem", label: "Femoral Stem", unit: "size", hint: "1–8" },
     ],
   },
   hemi: {
     primary: { key: "head", label: "Bipolar Head", unit: "mm",   hint: "36–48" },
     extras: [
-      { key: "acetabulum", label: "Native Head", unit: "mm", hint: "44–66" },
-      { key: "stem",       label: "Stem",              unit: "size", hint: "1–8" },
+      { key: "nativeHead", label: "Native Femoral Head", unit: "mm", hint: "40–60", note: "Diameter anatomi pre-op" },
+      { key: "stem",       label: "Femoral Stem", unit: "size", hint: "1–8" },
     ],
   },
   uka: {
@@ -257,11 +261,39 @@ function getProcType(procedure) {
   return null;
 }
 
+function normalizePatientName(name) {
+  return String(name || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("id-ID")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function getCaseProcedureGroup(procedure) {
+  const type = getProcType(procedure);
+  if (type === "tha" || type === "hemi") return "HIP";
+  if (type === "tka" || type === "uka" || type === "revision") return "KNEE";
+  return "LAINNYA";
+}
+
 function parseImplantLabel(implantLabel, procType) {
   if (!implantLabel || !procType) return {};
   const cfg = PREOP_COMPONENTS[procType];
   if (!cfg) return {};
   const allComps = [cfg.primary, ...cfg.extras];
+  const aliases = {
+    femoral: "femoral",
+    "femoral component": "femoral",
+    tibial: "tibial",
+    "tibial component": "tibial",
+    cup: "cup",
+    "acetabular cup": "cup",
+    "native head": "nativeHead",
+    "native femoral head": "nativeHead",
+    acetabulum: "nativeHead",
+    head: "head",
+  };
   const result = {};
   implantLabel.split("·").map(s => s.trim()).filter(Boolean).forEach(part => {
     const colonIdx = part.indexOf(":");
@@ -269,7 +301,9 @@ function parseImplantLabel(implantLabel, procType) {
     const labelPart = part.slice(0, colonIdx).trim();
     const valPart = part.slice(colonIdx + 1).trim();
     const numStr = valPart.replace(/\s*(mm|size)$/i, "").trim();
-    const comp = allComps.find(c => c.label.toLowerCase() === labelPart.toLowerCase());
+    const normalizedLabel = labelPart.toLowerCase();
+    const aliasedKey = aliases[normalizedLabel];
+    const comp = allComps.find(c => c.key === aliasedKey) || allComps.find(c => c.label.toLowerCase() === normalizedLabel);
     if (comp && numStr !== "") result[comp.key] = numStr;
   });
   return result;
@@ -280,12 +314,56 @@ function buildStructuredLabel(procType, preOpSizes) {
   if (!cfg) return "";
   const parts = [];
   [cfg.primary, ...cfg.extras].forEach(({ key, label, unit }) => {
-    const val = preOpSizes?.[key];
+    const val = unit === "size" ? normalizeSizeValue(preOpSizes?.[key]) : preOpSizes?.[key];
     if (val !== undefined && String(val).trim() !== "") {
       parts.push(`${label}: ${val}${unit !== "size" ? ` ${unit}` : ""}`);
     }
   });
   return parts.join(" · ");
+}
+
+function buildPreOpComponents(preOpSizes) {
+  return Object.fromEntries(
+    Object.entries(preOpSizes || {})
+      .filter(([key, value]) => key !== "__free__" && String(value ?? "").trim() !== "")
+      .map(([key, value]) => [key, normalizeSizeValue(value)]),
+  );
+}
+
+function describeSizeSelection(value) {
+  const selection = parseSizeSelection(value);
+  if (selection?.kind === "range") return `Rentang dipahami sebagai size ${selection.min} atau ${selection.max}.`;
+  return null;
+}
+
+function buildPreOpSizesFromSession(session, procType) {
+  const sizes = {};
+  const items = (session?.implantLayers || []).filter(Boolean);
+  if (session?.implant && !items.some((item) => item.id === session.implant.id)) items.push(session.implant);
+
+  items.forEach((item) => {
+    const description = `${item.label || ""} ${item.system || ""} ${item.role || ""}`.toLowerCase();
+    const rawSize = item.size;
+    const exactSize = typeof rawSize === "number" || Boolean(parseSizeSelection(rawSize));
+    const labelSize = String(item.label || "").match(/\bsize\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?)\b/i)?.[1];
+    const size = exactSize ? normalizeSizeValue(rawSize) : labelSize ? normalizeSizeValue(labelSize) : "";
+    if (!size) return;
+
+    if (procType === "tka") {
+      if (/\bfemoral\b/.test(description)) sizes.femoral = size;
+      else if (/\b(tibial|tibia|baseplate|tray)\b/.test(description)) sizes.tibial = size;
+      return;
+    }
+
+    if (procType === "tha" || procType === "hemi") {
+      if (/\bstem\b/.test(description)) sizes.stem = size;
+      else if (/\b(bipolar|head)\b/.test(description) && procType === "hemi") sizes.head = size;
+      else if (/\b(cup|acetabular)\b/.test(description) && procType === "tha") sizes.cup = size;
+      else if (/\bfemoral head\b/.test(description) && procType === "tha") sizes.head = size;
+    }
+  });
+
+  return sizes;
 }
 
 // ─── Cloud API helpers ─────────────────────────────────────────────────────────
@@ -354,6 +432,7 @@ function buildCloudCreatePayload(caseData) {
     snapshotDataUrl,
     hkaSummary: Array.isArray(caseData?.hkaSummary) ? caseData.hkaSummary : [],
     hkaSummaryJson: JSON.stringify(caseData?.hkaSummary || []),
+    preOpComponentsJson: JSON.stringify(caseData?.preOpComponents || {}),
     cupAssessmentJson: caseData?.cupAssessment ? JSON.stringify(caseData.cupAssessment) : "",
     postOpPhotosJson: JSON.stringify(caseData?.postOpPhotos || []),
     prePhotosJson: JSON.stringify(caseData?.prePhotos || []),
@@ -367,6 +446,7 @@ function buildCloudUpdatePayload(caseData) {
     notes: caseData?.notes || "",
     implantLabel: caseData?.implantLabel || "",
     preOpSizeNum: caseData?.preOpSizeNum ?? null,
+    preOpComponentsJson: JSON.stringify(caseData?.preOpComponents || {}),
     operationDate: caseData?.operationDate || "",
     actualImplantLabel: caseData?.actualImplantLabel || "",
     actualSizeNum: caseData?.actualSizeNum ?? null,
@@ -429,6 +509,8 @@ function mapCloudCase(raw) {
   try { postOpPhotos = raw.postOpPhotosJson ? JSON.parse(raw.postOpPhotosJson) : []; } catch {}
   let prePhotos = [];
   try { prePhotos = raw.prePhotosJson ? JSON.parse(raw.prePhotosJson) : []; } catch {}
+  let preOpComponents = {};
+  try { preOpComponents = raw.preOpComponentsJson ? JSON.parse(raw.preOpComponentsJson) : {}; } catch {}
   return {
     id: raw.id,
     patientName: raw.patientName || "",
@@ -447,6 +529,7 @@ function mapCloudCase(raw) {
     // Pre-op sizing (saved at case creation)
     preOpSizeNum: raw.preOpSizeNum != null && raw.preOpSizeNum !== ""
       ? Number(raw.preOpSizeNum) : null,
+    preOpComponents,
     // Post-op data
     operationDate: raw.operationDate || "",
     actualImplantLabel: raw.actualImplantLabel || "",
@@ -494,85 +577,135 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
-  const dragStart = useRef(null);
   const fileInputRef = useRef(null);
   const containerRef = useRef(null);
+  const imageRef = useRef(null);
+  const gestureRef = useRef({ pointers: new Map(), gesture: null });
 
-  const ZOOM_MIN = 0.5;
+  const ZOOM_MIN = 1;
   const ZOOM_MAX = 5;
-  const zoomStep = 0.3;
+  const zoomStep = 1.25;
 
-  const resetView = () => { setZoom(1); setOffset({ x: 0, y: 0 }); };
+  useEffect(() => {
+    setSrc(initialSrc);
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  }, [initialSrc]);
 
-  const zoomIn  = () => setZoom(z => Math.min(ZOOM_MAX, parseFloat((z + zoomStep).toFixed(2))));
-  const zoomOut = () => setZoom(z => { const n = parseFloat((z - zoomStep).toFixed(2)); if (n <= 1) { setOffset({ x: 0, y: 0 }); } return Math.max(ZOOM_MIN, n); });
+  const clampOffset = (nextOffset, scale) => {
+    const container = containerRef.current;
+    const image = imageRef.current;
+    if (!container || !image?.naturalWidth || !image?.naturalHeight || scale <= 1) return { x: 0, y: 0 };
+    const fit = Math.min(container.clientWidth / image.naturalWidth, container.clientHeight / image.naturalHeight);
+    const maxX = Math.max(0, (image.naturalWidth * fit * scale - container.clientWidth) / 2);
+    const maxY = Math.max(0, (image.naturalHeight * fit * scale - container.clientHeight) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, nextOffset.x)),
+      y: Math.max(-maxY, Math.min(maxY, nextOffset.y)),
+    };
+  };
+
+  const zoomTo = (requestedZoom, anchor) => {
+    const nextZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, requestedZoom));
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || nextZoom === ZOOM_MIN) {
+      setZoom(nextZoom);
+      setOffset({ x: 0, y: 0 });
+      return;
+    }
+    const anchorX = (anchor?.x ?? rect.width / 2) - rect.width / 2;
+    const anchorY = (anchor?.y ?? rect.height / 2) - rect.height / 2;
+    const imageX = (anchorX - offset.x) / zoom;
+    const imageY = (anchorY - offset.y) / zoom;
+    setZoom(nextZoom);
+    setOffset(clampOffset({ x: anchorX - imageX * nextZoom, y: anchorY - imageY * nextZoom }, nextZoom));
+  };
+
+  const resetView = () => {
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+    gestureRef.current.gesture = null;
+  };
+  const zoomIn = () => zoomTo(zoom * zoomStep);
+  const zoomOut = () => zoomTo(zoom / zoomStep);
 
   // keyboard shortcuts
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === "Escape") onClose();
-      if (e.key === "+" || e.key === "=") zoomIn();
-      if (e.key === "-") zoomOut();
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName))) return;
+      if (e.key === "+" || e.key === "=") zoomTo(zoom * zoomStep);
+      if (e.key === "-") zoomTo(zoom / zoomStep);
       if (e.key === "0") resetView();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, zoom, offset]);
 
-  // wheel zoom
+  // Zoom toward the pointer so detail stays under the user's focus.
   const onWheel = (e) => {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? zoomStep : -zoomStep;
-    setZoom(z => {
-      const n = parseFloat((z + delta).toFixed(2));
-      if (n <= 1) setOffset({ x: 0, y: 0 });
-      return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, n));
-    });
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    zoomTo(zoom * Math.exp(-e.deltaY * 0.002), { x: e.clientX - rect.left, y: e.clientY - rect.top });
   };
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, []);
-
-  // drag pan
-  const onMouseDown = (e) => {
-    if (zoom <= 1) return;
-    e.preventDefault();
-    setDragging(true);
-    dragStart.current = { mx: e.clientX, my: e.clientY, ox: offset.x, oy: offset.y };
-  };
-  const onMouseMove = (e) => {
-    if (!dragging || !dragStart.current) return;
-    setOffset({ x: dragStart.current.ox + e.clientX - dragStart.current.mx, y: dragStart.current.oy + e.clientY - dragStart.current.my });
-  };
-  const onMouseUp = () => setDragging(false);
-
-  // touch zoom/pan
-  const lastTouch = useRef(null);
-  const onTouchStart = (e) => {
-    if (e.touches.length === 1) {
-      lastTouch.current = { tx: e.touches[0].clientX, ty: e.touches[0].clientY, ox: offset.x, oy: offset.y, dist: null };
-    } else if (e.touches.length === 2) {
-      const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      lastTouch.current = { ...lastTouch.current, dist, zoomAtStart: zoom };
+  const onPointerDown = (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const area = containerRef.current;
+    if (!area) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const pointers = gestureRef.current.pointers;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const rect = area.getBoundingClientRect();
+      const mid = { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top };
+      gestureRef.current.gesture = {
+        type: "pinch",
+        distance: Math.hypot(a.x - b.x, a.y - b.y),
+        zoom,
+        imageX: (mid.x - rect.width / 2 - offset.x) / zoom,
+        imageY: (mid.y - rect.height / 2 - offset.y) / zoom,
+      };
+      setDragging(false);
+    } else if (zoom > 1) {
+      gestureRef.current.gesture = { type: "pan", x: e.clientX, y: e.clientY, offsetX: offset.x, offsetY: offset.y };
+      setDragging(true);
     }
   };
-  const onTouchMove = (e) => {
-    e.preventDefault();
-    if (e.touches.length === 2 && lastTouch.current?.dist != null) {
-      const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      const ratio = dist / lastTouch.current.dist;
-      const newZ = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, parseFloat((lastTouch.current.zoomAtStart * ratio).toFixed(2))));
-      if (newZ <= 1) setOffset({ x: 0, y: 0 });
-      setZoom(newZ);
-    } else if (e.touches.length === 1 && zoom > 1 && lastTouch.current) {
-      setOffset({ x: lastTouch.current.ox + e.touches[0].clientX - lastTouch.current.tx, y: lastTouch.current.oy + e.touches[0].clientY - lastTouch.current.ty });
+
+  const onPointerMove = (e) => {
+    const state = gestureRef.current;
+    if (!state.pointers.has(e.pointerId)) return;
+    state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const gesture = state.gesture;
+    if (state.pointers.size >= 2 && gesture?.type === "pinch") {
+      const [a, b] = [...state.pointers.values()];
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect || !gesture.distance) return;
+      const midX = (a.x + b.x) / 2 - rect.left - rect.width / 2;
+      const midY = (a.y + b.y) / 2 - rect.top - rect.height / 2;
+      const nextZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, gesture.zoom * Math.hypot(a.x - b.x, a.y - b.y) / gesture.distance));
+      setZoom(nextZoom);
+      setOffset(clampOffset({ x: midX - gesture.imageX * nextZoom, y: midY - gesture.imageY * nextZoom }, nextZoom));
+    } else if (state.pointers.size === 1 && gesture?.type === "pan") {
+      setOffset(clampOffset({ x: gesture.offsetX + e.clientX - gesture.x, y: gesture.offsetY + e.clientY - gesture.y }, zoom));
     }
   };
-  const onTouchEnd = () => { lastTouch.current = null; };
+
+  const onPointerUp = (e) => {
+    const state = gestureRef.current;
+    state.pointers.delete(e.pointerId);
+    if (state.pointers.size === 1 && zoom > 1) {
+      const [point] = state.pointers.values();
+      state.gesture = { type: "pan", x: point.x, y: point.y, offsetX: offset.x, offsetY: offset.y };
+      setDragging(true);
+    } else {
+      state.gesture = null;
+      setDragging(false);
+    }
+  };
 
   // replace photo
   const handleFileChange = (e) => {
@@ -585,6 +718,7 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
       resetView();
       if (onReplaceSnapshot) onReplaceSnapshot(dataUrl);
     };
+    reader.onerror = () => e.target && (e.target.value = "");
     reader.readAsDataURL(file);
   };
 
@@ -605,8 +739,8 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
         exit={{ scale: 0.92, opacity: 0 }}
         transition={{ type: "spring", damping: 22, stiffness: 280 }}
         onClick={(e) => e.stopPropagation()}
-        className="relative flex flex-col overflow-hidden rounded-2xl shadow-2xl"
-        style={{ background: "#0f172a", border: "1.5px solid rgba(56,189,248,0.2)", width: "min(96vw,1200px)", maxHeight: "99dvh" }}
+        className="relative flex min-h-0 flex-col overflow-hidden rounded-2xl shadow-2xl"
+        style={{ background: "#0f172a", border: "1.5px solid rgba(56,189,248,0.2)", width: "min(96vw,1200px)", height: "min(92dvh,900px)" }}
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between gap-2 px-4 py-2.5 shrink-0" style={{ borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
@@ -626,57 +760,60 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
         {/* ── Image area ── */}
         <div
           ref={containerRef}
-          onMouseDown={onMouseDown}
-          onMouseMove={onMouseMove}
-          onMouseUp={onMouseUp}
-          onMouseLeave={onMouseUp}
-          onTouchStart={onTouchStart}
-          onTouchMove={onTouchMove}
-          onTouchEnd={onTouchEnd}
-          className="relative flex-1 overflow-hidden"
-          style={{ background: "#070d1a", cursor: zoom > 1 ? (dragging ? "grabbing" : "grab") : "default", userSelect: "none", minHeight: 200 }}
+          onWheel={onWheel}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onDoubleClick={(e) => {
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            zoomTo(zoom > 1 ? 1 : 2, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+          }}
+          className="relative min-h-0 flex-1 touch-none overflow-hidden"
+          style={{ background: "#070d1a", cursor: zoom > 1 ? (dragging ? "grabbing" : "grab") : "default", userSelect: "none" }}
         >
           <img
+            ref={imageRef}
             src={src}
             alt={patientName || "X-Ray"}
             draggable={false}
             style={{
-              display: "block",
-              maxWidth: "100%",
-              maxHeight: "90dvh",
+              position: "absolute",
+              inset: 0,
               width: "100%",
+              height: "100%",
               objectFit: "contain",
-              transform: `scale(${zoom}) translate(${offset.x / zoom}px, ${offset.y / zoom}px)`,
+              transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${zoom})`,
               transformOrigin: "center center",
-              transition: dragging ? "none" : "transform 0.15s ease",
+              transition: dragging ? "none" : "transform 0.12s ease-out",
+              pointerEvents: "none",
             }}
           />
         </div>
 
         {/* ── Toolbar ── */}
-        <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5" style={{ borderTop: "1px solid rgba(255,255,255,0.07)" }}>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4" style={{ borderTop: "1px solid rgba(255,255,255,0.07)" }}>
           {/* zoom controls */}
           <div className="flex items-center gap-1.5">
-            <button onClick={zoomOut} disabled={zoom <= ZOOM_MIN} className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/8 text-slate-300 hover:bg-white/15 hover:text-white disabled:opacity-30 transition-colors" title="Zoom out ( - )">
+            <button type="button" onClick={zoomOut} disabled={zoom <= ZOOM_MIN} aria-label="Perkecil" className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/8 text-slate-300 hover:bg-white/15 hover:text-white disabled:opacity-30 transition-colors" title="Zoom out ( - )">
               <ZoomOut className="h-4 w-4" />
             </button>
-            <button onClick={resetView} className="rounded-xl bg-white/8 px-3 py-1.5 text-[10px] font-black text-slate-400 hover:bg-white/15 hover:text-white transition-colors" title="Reset (0)">
+            <button type="button" onClick={resetView} className="min-w-[52px] rounded-lg bg-white/8 px-2.5 py-2 text-[10px] font-black text-slate-300 hover:bg-white/15 hover:text-white transition-colors" title="Reset (0)" aria-label="Reset zoom">
               {pct}%
             </button>
-            <button onClick={zoomIn} disabled={zoom >= ZOOM_MAX} className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/8 text-slate-300 hover:bg-white/15 hover:text-white disabled:opacity-30 transition-colors" title="Zoom in ( + )">
+            <button type="button" onClick={zoomIn} disabled={zoom >= ZOOM_MAX} aria-label="Perbesar" className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/8 text-slate-300 hover:bg-white/15 hover:text-white disabled:opacity-30 transition-colors" title="Zoom in ( + )">
               <ZoomIn className="h-4 w-4" />
-            </button>
-            <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/8 text-slate-400 hover:bg-white/15 hover:text-white transition-colors" title="Reset view (0)">
-              <RotateCcw className="h-3.5 w-3.5" />
             </button>
           </div>
 
           {/* ganti foto */}
           <div className="flex items-center gap-1.5">
-            <span className="hidden text-[9px] text-slate-600 sm:block">Scroll/pinch untuk zoom · drag untuk geser</span>
+            <span className="hidden text-[9px] text-slate-500 sm:block">Scroll / pinch untuk zoom · drag untuk geser</span>
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[10px] font-black text-white transition-all hover:opacity-90"
+              className="flex h-9 items-center gap-1.5 rounded-lg px-3 text-[10px] font-black text-white transition-all hover:opacity-90"
               style={{ background: "linear-gradient(135deg,#0ea5e9,#0369a1)" }}
               title="Ganti foto snapshot"
             >
@@ -746,6 +883,20 @@ function SyncingToast({ syncing, text = "Menyimpan ke cloud..." }) {
 
 // ─── Case Card ────────────────────────────────────────────────────────────────
 
+function CaseMatchBadge({ caseData, compact = false }) {
+  const match = getCaseSizeMatch(caseData);
+  if (!match) return null;
+  return (
+    <span className={`inline-flex w-fit items-center gap-1 rounded-full border font-bold ${compact ? "px-1.5 py-0.5 text-[7px]" : "px-2 py-0.5 text-[8px]"} ${
+      match.matched
+        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+        : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+    }`} title={`${match.matchedCount}/${match.total} komponen sesuai Pre-Op`}>
+      {match.matched ? "Pre/Post sesuai" : `Perlu cek ${match.total - match.matchedCount}/${match.total}`}
+    </span>
+  );
+}
+
 function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
   const [showPreview, setShowPreview] = useState(false);
   const hkaList = c.hkaSummary || [];
@@ -757,14 +908,14 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
         layout
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
-        className={`hidden min-h-[70px] grid-cols-[34px_62px_minmax(150px,1.25fr)_minmax(120px,.9fr)_minmax(140px,1fr)_92px_96px_98px] items-center gap-2 rounded-lg border px-2 transition xl:grid ${
+        className={`hidden min-h-[64px] grid-cols-[30px_54px_minmax(96px,1.2fr)_minmax(84px,.9fr)_minmax(90px,1fr)_76px_82px_84px] items-center gap-1.5 rounded-lg border px-1.5 transition xl:grid ${
           selected
             ? "border-violet-500 bg-violet-500/10"
             : "border-slate-700/80 bg-[#111d2d] hover:border-slate-600 hover:bg-[#142236]"
         }`}
       >
         <button type="button" onClick={() => onSelect(c)} aria-label={`Pilih kasus ${c.patientName || "pasien"}`} className={`grid h-5 w-5 place-items-center rounded border text-[10px] ${selected ? "border-violet-400 bg-violet-600 text-white" : "border-slate-600 text-transparent"}`}>✓</button>
-        <button type="button" onClick={() => thumbnail ? setShowPreview(true) : onSelect(c)} className="h-14 overflow-hidden rounded bg-slate-950" aria-label="Preview X-ray">
+        <button type="button" onClick={() => thumbnail ? setShowPreview(true) : onSelect(c)} className="h-12 min-w-0 overflow-hidden rounded bg-slate-950" aria-label="Preview X-ray">
           {thumbnail ? <img src={thumbnail} alt="X-ray" className="h-full w-full object-cover" /> : <Activity className="mx-auto h-full w-5 text-slate-600" />}
         </button>
         <button type="button" onClick={() => onSelect(c)} className="min-w-0 text-left">
@@ -773,9 +924,12 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
         </button>
         <div className="min-w-0"><span className="inline-flex rounded bg-slate-700 px-2 py-1 text-[9px] font-black text-slate-200">{getProcType(c.procedure)?.toUpperCase() || "OTHER"}</span><small className="mt-1 block truncate text-[8px] text-slate-500">{c.procedure || "Belum ada prosedur"}</small></div>
         <div className="min-w-0"><span className="block truncate text-[9px] text-slate-300">{c.implantLabel || "Belum ada implant"}</span><small className="mt-1 block text-[8px] text-slate-500">{c.templateCount || 0} template</small></div>
-        <span className={`inline-flex min-h-8 items-center justify-center rounded-md px-2 text-[9px] font-black ${c.actualImplantLabel || c.actualSizeNum ? "bg-emerald-500/20 text-emerald-300" : "bg-blue-500/20 text-blue-300"}`}>{c.actualImplantLabel || c.actualSizeNum ? "Post-Op ✓" : "Planning"}</span>
+        <div className="flex min-w-0 flex-col items-center gap-1">
+          <span className={`inline-flex min-h-7 items-center justify-center rounded-md px-2 text-[9px] font-black ${c.actualImplantLabel || c.actualSizeNum != null ? "bg-emerald-500/20 text-emerald-300" : "bg-blue-500/20 text-blue-300"}`}>{c.actualImplantLabel || c.actualSizeNum != null ? "Post-Op ✓" : "Planning"}</span>
+          <CaseMatchBadge caseData={c} compact />
+        </div>
         <div><span className="block text-[9px] text-slate-300">{timeAgo(c.savedAt)}</span><small className="mt-1 block text-[8px] text-slate-500">{formatDate(c.savedAt).split(",")[0]}</small></div>
-        <div className="flex items-center gap-1"><button type="button" onClick={() => onSelect(c)} className="flex min-h-9 flex-1 items-center justify-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2 text-[9px] font-black text-slate-200 hover:border-violet-500 hover:text-white"><FolderOpen size={13} />Buka</button><button type="button" onClick={() => onDelete(c.id)} className="grid h-9 w-9 place-items-center rounded-md bg-slate-800 text-slate-500 hover:bg-red-500/15 hover:text-red-400" aria-label="Hapus kasus"><Trash2 size={13} /></button></div>
+        <div className="flex min-w-0 items-center gap-1"><button type="button" onClick={() => onSelect(c)} className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-1.5 text-[8px] font-black text-slate-200 hover:border-violet-500 hover:text-white"><FolderOpen size={12} className="shrink-0" /><span className="truncate">Buka</span></button><button type="button" onClick={() => onDelete(c.id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-slate-800 text-slate-500 hover:bg-red-500/15 hover:text-red-400" aria-label="Hapus kasus" title="Hapus kasus"><Trash2 size={12} /></button></div>
       </motion.div>
       <motion.div
         layout
@@ -868,6 +1022,7 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
             </div>
             {/* Row 2: procedure */}
             <p className="truncate text-[9px] text-slate-400">{c.procedure || "Belum ada prosedur"}</p>
+            <CaseMatchBadge caseData={c} compact />
             {/* Row 3: pre-op component chips (max 2) */}
             {c.implantLabel && (
               <div className="mt-0.5 flex min-w-0 gap-0.5 overflow-hidden">
@@ -938,11 +1093,13 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
 
 // ─── Save Form ────────────────────────────────────────────────────────────────
 
-function SaveForm({ currentSession, onSave, onCancel }) {
+function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
   const [patientName, setPatientName] = useState("");
+  const [nameFieldFocused, setNameFieldFocused] = useState(false);
+  const [nameFieldHovered, setNameFieldHovered] = useState(false);
   const [procedure, setProcedure] = useState("Total Knee Arthroplasty (TKA)");
   const [notes, setNotes] = useState("");
-  const [preOpSizes, setPreOpSizes] = useState({});
+  const [preOpSizes, setPreOpSizes] = useState(() => buildPreOpSizesFromSession(currentSession, getProcType(procedure)));
 
   const implantLayers = (currentSession?.implantLayers || []).filter((item) => item?.label);
   const fallbackLabel = currentSession?.implant?.label || null;
@@ -954,10 +1111,30 @@ function SaveForm({ currentSession, onSave, onCancel }) {
   const compConfig = procType ? PREOP_COMPONENTS[procType] : null;
   const allCompFields = compConfig ? [compConfig.primary, ...compConfig.extras] : [];
 
-  const setSize = (key, val) => setPreOpSizes((prev) => ({ ...prev, [key]: val }));
+  const setSize = (key, val) => setPreOpSizes((prev) => ({ ...prev, [key]: normalizeSizeValue(val) }));
+  const normalizedName = normalizePatientName(patientName);
+  const duplicateCases = normalizedName
+    ? cases.filter((item) => normalizePatientName(item.patientName) === normalizedName)
+      .sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0))
+    : [];
+  const similarCases = normalizedName.length >= 2
+    ? cases.filter((item) => normalizePatientName(item.patientName).includes(normalizedName))
+      .sort((a, b) => {
+        const exactDelta = Number(normalizePatientName(b.patientName) === normalizedName) - Number(normalizePatientName(a.patientName) === normalizedName);
+        return exactDelta || new Date(b.savedAt || 0) - new Date(a.savedAt || 0);
+      })
+    : [];
+  const showDuplicateInfo = nameFieldFocused || nameFieldHovered;
+  const procedureGroup = getCaseProcedureGroup(procedure);
+  const suggestionGroups = [procedureGroup, ...["KNEE", "HIP", "LAINNYA"].filter((group) => group !== procedureGroup)]
+    .map((group) => ({
+      group,
+      items: similarCases.filter((item) => getCaseProcedureGroup(item.procedure) === group).slice(0, 3),
+    }))
+    .filter((group) => group.items.length > 0);
 
   // Reset sizes when procedure type changes
-  useEffect(() => { setPreOpSizes({}); }, [procedure]);
+  useEffect(() => { setPreOpSizes(buildPreOpSizesFromSession(currentSession, getProcType(procedure))); }, [procedure]);
 
   const stats = [
     currentSession?.measurementCount && `${currentSession.measurementCount} ukur`,
@@ -986,11 +1163,16 @@ function SaveForm({ currentSession, onSave, onCancel }) {
           exit={{ y: 30, opacity: 0, scale: 0.97 }}
           transition={{ type: "spring", damping: 26, stiffness: 300 }}
           onClick={(e) => e.stopPropagation()}
-          className="glass-panel w-full max-w-[480px] overflow-hidden rounded-[24px] shadow-2xl"
-          style={{ background: "var(--soft-raised-bg, #fff)", border: "1px solid var(--soft-border, #e2e8f0)" }}
+          className="glass-panel flex w-full max-w-[480px] flex-col overflow-hidden rounded-2xl shadow-2xl sm:rounded-[24px]"
+          style={{
+            background: "var(--soft-raised-bg, #fff)",
+            border: "1px solid var(--soft-border, #e2e8f0)",
+            height: "min(90dvh, 780px)",
+            maxHeight: "calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px)",
+          }}
         >
           {/* Header */}
-          <div className="flex items-center gap-3 border-b px-5 py-4"
+          <div className="flex shrink-0 items-center gap-2.5 border-b px-4 py-3 sm:gap-3 sm:px-5 sm:py-4"
             style={{ borderColor: "var(--soft-border)", background: "var(--soft-inset-bg)" }}>
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600">
               <Download className="h-4 w-4 text-white" />
@@ -1009,20 +1191,91 @@ function SaveForm({ currentSession, onSave, onCancel }) {
           </div>
 
           {/* Body */}
-          <div className="space-y-3 px-5 py-4">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5 sm:py-4">
             {/* Nama + Prosedur */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex flex-col gap-1">
+              <label
+                className="relative flex flex-col gap-1"
+                onMouseEnter={() => setNameFieldHovered(true)}
+                onMouseLeave={() => setNameFieldHovered(false)}
+              >
                 <span className="text-[9px] font-black uppercase tracking-widest" style={{ color: "var(--soft-text)" }}>Nama Pasien</span>
                 <input
                   type="text"
                   value={patientName}
                   onChange={(e) => setPatientName(e.target.value)}
+                  onFocus={() => setNameFieldFocused(true)}
+                  onBlur={() => setNameFieldFocused(false)}
                   placeholder="Nama pasien"
                   autoFocus
-                  className="w-full rounded-xl border px-2.5 py-2 text-base outline-none transition focus:ring-2 sm:text-xs"
-                  style={{ borderColor: "var(--soft-border)", background: "var(--soft-inset-bg)", color: "var(--soft-text-hi)" }}
+                  aria-invalid={duplicateCases.length > 0}
+                  aria-expanded={showDuplicateInfo}
+                  aria-describedby={similarCases.length > 0 ? "duplicate-patient-info" : undefined}
+                  className={`w-full rounded-xl border px-2.5 py-2 pr-24 text-base outline-none transition focus:ring-2 sm:text-xs ${duplicateCases.length > 0 ? "border-amber-400 focus:ring-amber-400/20" : similarCases.length > 0 ? "border-sky-400 focus:ring-sky-400/20" : ""}`}
+                  style={{ background: duplicateCases.length > 0 ? "rgba(245,158,11,0.08)" : similarCases.length > 0 ? "rgba(14,165,233,0.07)" : "var(--soft-inset-bg)", color: "var(--soft-text-hi)" }}
                 />
+                {similarCases.length > 0 && (
+                  <span className={`pointer-events-none absolute right-2 top-[26px] inline-flex items-center gap-1 rounded-full px-1.5 py-1 text-[8px] font-bold ${duplicateCases.length > 0 ? "bg-amber-500/15 text-amber-600" : "bg-sky-500/15 text-sky-600"}`}>
+                    <AlertCircle className="h-3 w-3" />
+                    {duplicateCases.length > 0 ? `Nama sama · ${duplicateCases.length}` : `Nama serupa · ${similarCases.length}`}
+                  </span>
+                )}
+                {showDuplicateInfo && normalizedName.length >= 2 && similarCases.length > 0 && (
+                  <div
+                    id="duplicate-patient-info"
+                    role="status"
+                    className={`relative z-20 mt-1 w-full overflow-hidden rounded-lg border bg-[#101a28] text-left shadow-lg shadow-black/30 sm:absolute sm:left-0 sm:top-full sm:mt-2 sm:w-[min(390px,calc(100vw-64px))] sm:rounded-xl sm:shadow-2xl ${duplicateCases.length > 0 ? "border-amber-400/50" : "border-slate-600"}`}
+                  >
+                    <div className={`flex items-center gap-1.5 border-b px-2 py-1.5 sm:items-start sm:gap-2 sm:px-3 sm:py-2 ${duplicateCases.length > 0 ? "border-amber-400/20 bg-amber-500/10" : "border-slate-700 bg-slate-800/70"}`}>
+                      <AlertCircle className={`h-3.5 w-3.5 shrink-0 sm:mt-0.5 sm:h-4 sm:w-4 ${duplicateCases.length > 0 ? "text-amber-400" : "text-sky-400"}`} />
+                      <div className="min-w-0">
+                        <p className={`text-[9px] font-bold leading-tight sm:text-[10px] ${duplicateCases.length > 0 ? "text-amber-200" : "text-slate-100"}`}>
+                          {duplicateCases.length > 0 ? "Nama pasien sudah tercatat" : "Nama serupa ditemukan"}
+                          <span className="font-normal text-slate-300"> · periksa sebelum menyimpan</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="max-h-28 space-y-1 overflow-y-auto p-1.5 sm:max-h-52 sm:space-y-2 sm:p-2">
+                      {suggestionGroups.map(({ group, items }) => (
+                        <section key={group} aria-label={`Kasus ${group}`}>
+                          <div className="mb-0.5 flex items-center justify-between px-1">
+                            <span className="text-[7px] font-black tracking-wider text-slate-400 sm:text-[8px]">{group} · {group === "HIP" ? "THA / Hemi" : group === "KNEE" ? "TKA / UKA" : "Lainnya"}</span>
+                            <span className="text-[7px] text-slate-500 sm:text-[8px]">{items.length} kasus</span>
+                          </div>
+                          <div className="space-y-1">
+                            {items.slice(0, 2).map((existingCase) => {
+                              const isExact = normalizePatientName(existingCase.patientName) === normalizedName;
+                              const isPostOp = Boolean(existingCase.actualImplantLabel || existingCase.actualSizeNum != null);
+                              return (
+                                <div key={existingCase.id} className={`rounded-md border px-2 py-1.5 transition-colors sm:rounded-lg sm:px-2.5 sm:py-2 ${isExact ? "border-amber-400/50 bg-amber-500/10" : "border-slate-700/80 bg-slate-900/70 hover:border-sky-500/50"}`}>
+                                  <div className="flex min-w-0 items-center justify-between gap-2">
+                                    <span className="truncate text-[9px] font-semibold text-slate-100 sm:text-[10px]">{existingCase.patientName || "Tanpa Nama"}</span>
+                                    <span className={`shrink-0 rounded-full px-1 py-0.5 text-[7px] font-bold sm:px-1.5 sm:text-[8px] ${isExact ? "bg-amber-500/20 text-amber-200" : "bg-sky-500/15 text-sky-200"}`}>
+                                      {isExact ? "SAMA" : "SERUPA"}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2 text-[8px] text-slate-400 sm:mt-1 sm:text-[9px]">
+                                    <span className="truncate">{existingCase.procedure || "Prosedur belum dicatat"}</span>
+                                    <span className={`shrink-0 ${isPostOp ? "text-emerald-300" : "text-sky-300"}`}>{isPostOp ? "Post-op" : "Planning"}</span>
+                                  </div>
+                                  <div className="mt-0.5 hidden min-w-0 items-center justify-between gap-2 text-[8px] text-slate-500 sm:flex">
+                                    <span className="truncate">{existingCase.actualImplantLabel || existingCase.implantLabel || "Implant belum dicatat"}</span>
+                                    <span className="shrink-0">{formatDate(existingCase.savedAt)}</span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {showDuplicateInfo && normalizedName.length >= 2 && similarCases.length === 0 && (
+                  <p className="text-[8px] leading-tight text-slate-500 sm:absolute sm:left-0 sm:top-full sm:mt-1 sm:text-[9px]">
+                    Tidak ada nama cocok di riwayat {procedureGroup.toLowerCase()}.
+                  </p>
+                )}
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-[9px] font-black uppercase tracking-widest" style={{ color: "var(--soft-text)" }}>Prosedur</span>
@@ -1084,6 +1337,8 @@ function SaveForm({ currentSession, onSave, onCancel }) {
                         className="w-full rounded-lg border px-2 py-1.5 text-base outline-none transition sm:text-xs"
                         style={{ borderColor: "var(--soft-border)", background: "var(--soft-raised-bg)", color: "var(--soft-text-hi)" }}
                       />
+                      {comp.unit === "size" && <small className="text-[7px] leading-tight text-slate-500">{describeSizeSelection(preOpSizes[comp.key]) || "Ukuran tunggal atau rentang, contoh 2-3"}</small>}
+                      {comp.note && <small className="text-[7px] leading-tight text-slate-500">{comp.note}</small>}
                     </label>
                   ))}
                 </div>
@@ -1144,7 +1399,7 @@ function SaveForm({ currentSession, onSave, onCancel }) {
           </div>
 
           {/* Footer buttons */}
-          <div className="flex gap-2.5 border-t px-5 py-4"
+          <div className="flex shrink-0 gap-2 border-t px-4 py-3 sm:gap-2.5 sm:px-5 sm:py-4"
             style={{ borderColor: "var(--soft-border)", background: "var(--soft-inset-bg)" }}>
             <button
               type="button"
@@ -1189,22 +1444,20 @@ function EditCaseModal({ isOpen, caseData, onSave, onClose, onMinimize }) {
     setNotes(caseData.notes || "");
     const procType = getProcType(proc);
     const parsed = parseImplantLabel(caseData.implantLabel, procType);
-    setPreOpSizes(parsed);
+    setPreOpSizes({ ...parsed, ...(caseData.preOpComponents || {}) });
   }, [caseData?.id]);
 
   const procType = getProcType(procedure);
   const compConfig = procType ? PREOP_COMPONENTS[procType] : null;
   const allCompFields = compConfig ? [compConfig.primary, ...compConfig.extras] : [];
-  const setSize = (key, val) => setPreOpSizes((prev) => ({ ...prev, [key]: val }));
+  const setSize = (key, val) => setPreOpSizes((prev) => ({ ...prev, [key]: normalizeSizeValue(val) }));
 
   const handleSubmit = async () => {
     const structuredLabel = buildStructuredLabel(procType, preOpSizes);
     const primaryKey = compConfig?.primary?.key;
     const primaryVal = primaryKey ? preOpSizes[primaryKey] : null;
-    const preOpSizeNum =
-      primaryVal !== undefined && primaryVal !== "" && !isNaN(Number(primaryVal))
-        ? Number(primaryVal)
-        : null;
+    const primarySelection = parseSizeSelection(primaryVal);
+    const preOpSizeNum = primarySelection?.kind === "single" ? primarySelection.value : null;
     setSaving(true);
     try {
       await onSave({
@@ -1213,6 +1466,7 @@ function EditCaseModal({ isOpen, caseData, onSave, onClose, onMinimize }) {
         notes: notes.trim(),
         implantLabel: structuredLabel || preOpSizes.__free__ || caseData?.implantLabel || "",
         preOpSizeNum,
+        preOpComponents: buildPreOpComponents(preOpSizes),
       });
     } finally {
       setSaving(false);
@@ -1340,6 +1594,8 @@ function EditCaseModal({ isOpen, caseData, onSave, onClose, onMinimize }) {
                           placeholder={comp.hint}
                           className="w-full rounded-lg border border-amber-100 bg-white px-2 py-2 text-base text-slate-800 outline-none transition focus:border-amber-400 focus:ring-1 focus:ring-amber-100 sm:text-xs"
                         />
+                        {comp.unit === "size" && <small className="text-[7px] leading-tight text-slate-500">{describeSizeSelection(preOpSizes[comp.key]) || "Ukuran tunggal atau rentang, contoh 2-3"}</small>}
+                        {comp.note && <small className="text-[7px] leading-tight text-slate-500">{comp.note}</small>}
                       </label>
                     ))}
                   </div>
@@ -1450,6 +1706,7 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
   const prePhotoSources = (caseData.prePhotos || []).map(snapshotSrc).filter(Boolean);
   const postOpSources = (caseData.postOpPhotos || []).map(snapshotSrc).filter(Boolean);
   const hasPostOp = Boolean(caseData.actualImplantLabel || caseData.actualSizeNum != null || postOpSources.length);
+  const sizeMatch = getCaseSizeMatch(caseData);
   const components = (caseData.implantLabel || "")
     .split(" · ")
     .map((item) => item.trim())
@@ -1943,6 +2200,34 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
               <aside className="space-y-2 sm:space-y-3">
                 <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2.5 sm:rounded-lg sm:p-4"><div className="mb-1.5 flex items-center justify-between sm:mb-2"><h3 className="text-xs font-black sm:text-sm">Informasi Pasien</h3><button type="button" onClick={() => onEdit(caseData.id)} className="flex min-h-8 items-center gap-1 rounded-md border border-slate-600 px-2.5 text-[8px] sm:min-h-9 sm:px-3 sm:text-[9px]"><Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" /> Edit</button></div><InfoRow label="Nama" value={caseData.patientName} /><InfoRow label="Umur" value={caseData.patientAge} /><InfoRow label="Jenis Kelamin" value={caseData.gender} /><InfoRow label="ID Pasien" value={patientId} /></section>
                 <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2.5 sm:rounded-lg sm:p-4"><div className="mb-1.5 flex items-center justify-between sm:mb-2"><h3 className="text-xs font-black sm:text-sm">Detail Prosedur</h3><button type="button" onClick={() => onEdit(caseData.id)} className="flex min-h-8 items-center gap-1 rounded-md border border-slate-600 px-2.5 text-[8px] sm:min-h-9 sm:px-3 sm:text-[9px]"><Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" /> Edit</button></div><InfoRow label="Prosedur" value={caseData.procedure} /><InfoRow label="Templating" value={formatDate(caseData.savedAt)} /><InfoRow label="Sisi" value={anatomySide === "left" ? "Left (L)" : anatomySide === "right" ? "Right (R)" : anatomySide} /><InfoRow label="Status" value={hasPostOp ? "Post-Op" : "Planning"} /></section>
+                {(hasPostOp || sizeMatch) && (
+                  <section className={`rounded-md border p-2.5 sm:rounded-lg sm:p-3 ${sizeMatch?.matched ? "border-emerald-500/35 bg-emerald-500/[0.06]" : sizeMatch ? "border-amber-500/35 bg-amber-500/[0.06]" : "border-slate-700 bg-[#0b1727]"}`}>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="text-[10px] font-black sm:text-xs">Kecocokan Pre-Op / Post-Op</h3>
+                      {sizeMatch && <span className={`rounded-full px-2 py-0.5 text-[8px] font-black ${sizeMatch.matched ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>
+                        {sizeMatch.matched ? "Sesuai" : `${sizeMatch.matchedCount}/${sizeMatch.total} sesuai`}
+                      </span>}
+                    </div>
+                    {sizeMatch ? (
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_12px] gap-1.5 px-2 text-[7px] font-bold uppercase tracking-wide text-slate-500 sm:text-[8px]">
+                          <span>Komponen</span><span>Rencana</span><span>Aktual</span><span />
+                        </div>
+                        {sizeMatch.comparisons.map((item) => (
+                          <div key={item.key} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-1.5 rounded-md border border-slate-700/70 bg-slate-950/30 px-2 py-1.5 text-[8px] sm:text-[9px]">
+                            <span className="truncate text-slate-400">{item.label}</span>
+                            <span className="font-semibold text-blue-300">{item.planned}</span>
+                            <span className="font-semibold text-slate-100">{item.actual}</span>
+                            <span aria-label={item.matched ? "Sesuai" : "Berbeda"} className={item.matched ? "text-emerald-300" : "text-amber-300"}>{item.matched ? "✓" : "!"}</span>
+                          </div>
+                        ))}
+                        <p className="text-[8px] text-slate-500">Urutan nilai: rencana → aktual. Rentang, misalnya 2-3, cocok dengan aktual 2 atau 3.</p>
+                      </div>
+                    ) : (
+                      <p className="text-[9px] text-slate-400">Data Post-Op tersimpan. Belum ada komponen Pre-Op dan Post-Op yang dapat dibandingkan.</p>
+                    )}
+                  </section>
+                )}
                 <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2.5 sm:rounded-lg sm:p-3"><h3 className="mb-2 text-xs font-black sm:mb-3 sm:text-sm">Quick Actions</h3><div className="space-y-1.5 sm:space-y-2">
                   {actionError && <p role="alert" className="text-xs text-red-300">{actionError}</p>}
                   {onOpenInTemplating && <ActionButton icon={ImageIcon} title={opening ? "Memuat gambar..." : "Buka di Templating"} subtitle="Gunakan foto aktif" accent="primary" disabled={!displayImage || opening} onClick={openActiveImage} />}
@@ -2000,6 +2285,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
   const [lightboxName, setLightboxName] = useState(null);
   const [lightboxCaseId, setLightboxCaseId] = useState(null);
   const [compareCases, setCompareCases] = useState(null);
+  const [backupDialogOpen, setBackupDialogOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [fullReportCase, setFullReportCase] = useState(null);
   const [importMsg, setImportMsg] = useState(""); // "ok:N" | "err:msg" | ""
@@ -2122,10 +2408,10 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       // preOpSizeNum: primary component from form, or auto-extracted from canvas
       const primaryKey = procType ? PREOP_COMPONENTS[procType]?.primary?.key : null;
       const primaryVal = primaryKey ? formData.preOpSizes?.[primaryKey] : null;
-      const preOpSizeNum =
-        primaryVal !== undefined && primaryVal !== "" && !isNaN(Number(primaryVal))
-          ? Number(primaryVal)
-          : buildPreOpSizeNum(currentSession);
+      const primarySelection = parseSizeSelection(primaryVal);
+      const preOpSizeNum = primarySelection?.kind === "single"
+        ? primarySelection.value
+        : String(primaryVal ?? "").trim() === "" ? buildPreOpSizeNum(currentSession) : null;
 
       const caseData = {
         id: `case-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -2138,6 +2424,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         hkaSummary: (currentSession?.hkaSummary || []).slice(0, 4),
         implantLabel,
         preOpSizeNum,
+        preOpComponents: buildPreOpComponents(formData.preOpSizes),
         snapshot,
         snapshotUrl: null,
         savedAt: new Date().toISOString(),
@@ -2330,7 +2617,12 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         : null;
       if (!incoming) throw new Error("Format file tidak valid.");
       const existingIds = new Set(cases.map((c) => c.id));
-      const newCases = incoming.filter((c) => c?.id && !existingIds.has(c.id));
+      const seenIncomingIds = new Set();
+      const newCases = incoming.filter((c) => {
+        if (!c || typeof c !== "object" || !c.id || existingIds.has(c.id) || seenIncomingIds.has(c.id)) return false;
+        seenIncomingIds.add(c.id);
+        return true;
+      });
       const merged = [...newCases, ...cases].slice(0, 200);
       setCases(merged);
       saveCases(merged);
@@ -2343,6 +2635,12 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
 
   const selectedCase = cases.find((c) => c.id === selectedCaseId);
   const editCaseData = cases.find((c) => c.id === editingCaseId) ?? null;
+
+  function openCompareCases() {
+    const firstCase = selectedCase || cases[0];
+    if (!firstCase || cases.length < 2) return;
+    setCompareCases([firstCase]);
+  }
 
   useEffect(() => { setCaseDetailMinimized(false); }, [selectedCaseId]);
   useEffect(() => { setEditCaseMinimized(false); }, [editingCaseId]);
@@ -2408,9 +2706,9 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.("templates")} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"><LayoutTemplate size={17} />Template</button>
                 <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.("measurements")} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"><Activity size={17} />Pengukuran</button>
                 <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.("implants")} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"><Layers size={17} />Implant Library</button>
-                <button type="button" disabled={cases.length < 2} onClick={() => setCompareCases(cases.slice(0, 2))} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35"><ClipboardCheck size={17} />Compare</button>
+                <button type="button" disabled={cases.length < 2} onClick={openCompareCases} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35"><ClipboardCheck size={17} />Compare</button>
                 <button type="button" disabled={!selectedCase && !cases[0]} onClick={() => setFullReportCase(selectedCase || cases[0])} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35"><FileText size={17} />Laporan</button>
-                <button type="button" onClick={handleExportBackup} disabled={!cases.length} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35"><Settings size={17} />Backup Data</button>
+                <button type="button" onClick={() => setBackupDialogOpen(true)} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white"><Settings size={17} />Backup Data</button>
               </nav>
               <div className="border-t border-slate-800 p-4">
                 <div className="flex items-center gap-2"><UserProfileBadge /><div className="min-w-0"><strong className="block truncate text-[11px] text-slate-200">zakzav</strong><small className="text-[9px] text-slate-500">Clinical workspace</small></div></div>
@@ -2419,10 +2717,10 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
             </aside>
             <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* header */}
-            <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-slate-700/80 bg-[#0b1627] px-3 py-3 sm:px-5">
+            <div className="grid shrink-0 grid-cols-[36px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 border-b border-slate-700/80 bg-[#0b1627] px-3 py-2.5 sm:px-5 xl:grid-cols-[36px_minmax(160px,1fr)_minmax(220px,360px)_auto]">
               {/* Icon */}
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600">
-                <FolderOpen className="h-4 w-4 text-white" />
+                <FolderOpen className="h-4 w-4 text-white" aria-hidden="true" />
               </div>
 
               {/* Title + meta */}
@@ -2450,14 +2748,14 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 </div>
               </div>
 
-              <div className="relative hidden w-[min(36vw,440px)] xl:block">
+              <div className="relative hidden min-w-0 w-full xl:block">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari pasien, prosedur, atau tanggal..." className="h-11 w-full rounded-lg border border-slate-700 bg-[#07111e] pl-10 pr-12 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-violet-500" />
                 <kbd className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-slate-800 px-2 py-1 text-[9px] text-slate-400">⌘ K</kbd>
               </div>
 
               {/* Action group */}
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="col-span-2 flex min-w-0 items-center justify-end gap-1 sm:gap-1.5 xl:col-span-1">
                 {hasCloud && pendingCloudCases.length > 0 && (
                   <button
                     type="button"
@@ -2797,7 +3095,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                       </>
                     ) : (
                       <>
-                        <div className="hidden grid-cols-[34px_62px_minmax(150px,1.25fr)_minmax(120px,.9fr)_minmax(140px,1fr)_92px_96px_98px] gap-2 px-2 text-[8px] font-black uppercase tracking-wider text-slate-500 sm:grid">
+                        <div className="hidden grid-cols-[30px_54px_minmax(96px,1.2fr)_minmax(84px,.9fr)_minmax(90px,1fr)_76px_82px_84px] gap-1.5 px-1.5 text-[8px] font-black uppercase tracking-wider text-slate-500 xl:grid">
                           <span aria-hidden="true" /><span>Foto</span><span>Pasien</span><span>Prosedur</span><span>Implant / Ukuran</span><span>Status</span><span>Tanggal</span><span>Aksi</span>
                         </div>
                         <AnimatePresence>
@@ -2970,6 +3268,35 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         cases={cases}
         initialCase={compareCases?.[0] || null}
       />
+      {backupDialogOpen && createPortal(
+        <div
+          className="fixed inset-0 z-[100001] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          onClick={(event) => { if (event.target === event.currentTarget) setBackupDialogOpen(false); }}
+          onKeyDown={(event) => { if (event.key === "Escape") setBackupDialogOpen(false); }}
+          role="presentation"
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="case-backup-title"
+            className="w-full max-w-sm rounded-xl border border-slate-700 bg-[#111c2b] p-4 text-slate-100 shadow-2xl"
+          >
+            <div className="mb-4 flex items-start gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-500/15 text-sky-300"><Settings size={18} /></div>
+              <div className="min-w-0 flex-1">
+                <h2 id="case-backup-title" className="text-sm font-bold">Backup data kasus</h2>
+                <p className="mt-1 text-[11px] text-slate-400">{cases.length} kasus tersimpan. Pulihkan JSON akan menambahkan kasus baru tanpa menimpa ID yang sudah ada.</p>
+              </div>
+              <button type="button" aria-label="Tutup" onClick={() => setBackupDialogOpen(false)} className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-white"><X size={17} /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={!cases.length} onClick={() => { setBackupDialogOpen(false); handleExportBackup(); }} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/10 px-3 text-xs font-semibold text-sky-200 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40"><Download size={15} />Ekspor JSON</button>
+              <button type="button" onClick={() => { setBackupDialogOpen(false); backupInputRef.current?.click(); }} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 text-xs font-semibold text-violet-200 hover:bg-violet-500/20"><Upload size={15} />Pulihkan JSON</button>
+            </div>
+          </section>
+        </div>,
+        document.body,
+      )}
       <DeleteConfirmModal
         caseData={deleteTarget}
         onConfirm={() => { handleDelete(deleteTarget.id); setDeleteTarget(null); }}
@@ -2978,6 +3305,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       {showSaveForm && (
         <SaveForm
           currentSession={currentSession}
+          cases={cases}
           onSave={handleSave}
           onCancel={() => setShowSaveForm(false)}
         />

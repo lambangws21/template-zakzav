@@ -398,6 +398,7 @@ export default function PlanningWorkspace({
   }, [navigationRequest]);
   const [measurementSearch, setMeasurementSearch] = useState("");
   const [measurementSearchOpen, setMeasurementSearchOpen] = useState(false);
+  const searchVisible = measurementSearchOpen || Boolean(measurementSearch.trim());
   const [brand, setBrand] = useState("");
   const [system, setSystem] = useState("");
   const [component, setComponent] = useState("");
@@ -1410,6 +1411,13 @@ export default function PlanningWorkspace({
       ) || null
     : null;
   const hasSelection = Boolean(selectedLayer || activeMeasurementRow);
+  const showWorkspaceSheet = Boolean(
+    sheet &&
+      !focus &&
+      (isCompactLayout
+        ? sheet !== "selection" || hasSelection
+        : sheet === "tools" || sheet === "more"),
+  );
   useEffect(() => {
     if (isCompactLayout) {
       setMetricEditor(activeMeasurementRow?.key ?? null);
@@ -2655,7 +2663,7 @@ export default function PlanningWorkspace({
                 <strong>Measurements</strong>
                 <span>{displayedMeasurementRows.length} terukur</span>
               </div>
-              {(!isCompactLayout || measurementSearchOpen) && (
+              {(!isCompactLayout || searchVisible) && (
                 <label className={styles.logSearch}>
                   <Search size={15} aria-hidden="true" />
                   <input
@@ -4317,7 +4325,7 @@ export default function PlanningWorkspace({
         {hipMeasurementPanel && (
           <div className={styles.hipPanelMobileSlot}>{hipMeasurementPanel}</div>
         )}
-        <aside
+        {!isCompactLayout && <aside
           className={styles.inspector}
           aria-label={logOpen ? "Planning Log" : "Object properties and layers"}
         >
@@ -4406,7 +4414,7 @@ export default function PlanningWorkspace({
               </div>
             </>
           )}
-        </aside>
+        </aside>}
       </div>
       <div
         className={styles.mobileNav}
@@ -4456,13 +4464,19 @@ export default function PlanningWorkspace({
           {layers.length} layer / {measurements.length} ukur
         </span>
       </div>
-      {sheet && !focus && (sheet !== "selection" || hasSelection) && (
+      {showWorkspaceSheet && (
         <div
           className={styles.sheet}
           ref={sheetRef}
           tabIndex={-1}
           role="dialog"
-          aria-label={sheet === "selection" ? "Objek terpilih" : `Planning ${sheet}`}
+          aria-label={
+            sheet === "selection"
+              ? "Objek terpilih"
+              : sheet === "tools"
+                ? "Menu Measurement"
+                : `Planning ${sheet}`
+          }
           data-expanded={expanded}
           data-section={sheet}
         >
@@ -4525,18 +4539,20 @@ export default function PlanningWorkspace({
                   <small>{selectedLayer ? "Layer terpilih" : "Pengukuran terpilih"}</small>
                   <strong>{selectedLayer?.name || activeMeasurementRow?.name || activeMeasurementRow?.key}</strong>
                 </span>
+              ) : sheet === "tools" ? (
+                <strong className={styles.logSheetTitle}>Measurement</strong>
               ) : <span />}
             </button>
             {sheet === "log" && <>
               {logTab === "measurements" && (
                 <Action icon={Search}
-                  aria-label={measurementSearchOpen ? "Tutup pencarian" : "Cari pengukuran"}
-                  aria-expanded={measurementSearchOpen}
-                  title={measurementSearchOpen ? "Tutup pencarian" : "Cari pengukuran"}
-                  active={measurementSearchOpen}
+                  aria-label={searchVisible ? "Tutup pencarian" : "Cari pengukuran"}
+                  aria-expanded={searchVisible}
+                  title={searchVisible ? "Tutup pencarian" : "Cari pengukuran"}
+                  active={searchVisible}
                   onClick={() => {
-                    setMeasurementSearchOpen(!measurementSearchOpen);
-                    if (measurementSearchOpen) setMeasurementSearch("");
+                    setMeasurementSearchOpen(!searchVisible);
+                    if (searchVisible) setMeasurementSearch("");
                   }} />
               )}
               <Action icon={ImagePlus} disabled={!hasImage || !actions.addPhoto}

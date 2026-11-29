@@ -82,6 +82,29 @@ export function getLayerDisplaySize(layer) {
 }
 
 
+export function resizeLayerByFactor(layer, factor, modelWidth, modelHeight) {
+  if (layer.lockScale || !Number.isFinite(factor) || factor <= 0) return layer;
+  const { width, height } = getLayerDisplaySize(layer);
+  const currentWidth = Number(width || layer.width || 16);
+  const currentHeight = Number(height || layer.height || 16);
+  if (!Number.isFinite(currentWidth) || !Number.isFinite(currentHeight) || currentWidth <= 0 || currentHeight <= 0) return layer;
+
+  // A shared multiplier keeps the aspect ratio even when one edge hits a limit.
+  const minFactor = Math.min(1, Math.max(16 / currentWidth, 16 / currentHeight));
+  const maxFactor = Math.max(1, Math.min(
+    Math.max(200, (modelWidth || currentWidth) * 2) / currentWidth,
+    Math.max(200, (modelHeight || currentHeight) * 2) / currentHeight,
+  ));
+  const appliedFactor = clamp(factor, minFactor, maxFactor);
+  return appliedFactor === 1 ? layer : {
+    ...layer,
+    displayWidth: currentWidth * appliedFactor,
+    displayHeight: currentHeight * appliedFactor,
+    autoScaleFromCalibration: false,
+  };
+}
+
+
 export function isEditableMaskLayer(layer) {
   return Boolean(
     layer &&

@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, FileText, Download, Loader2, CheckCircle2 } from "lucide-react";
 import { richTextToPlainText } from "./RichTextEditor";
 import { classifyImplantAccuracy } from "@/lib/implantAccuracy";
+import { compareActualToSelection, getPrimarySizeSelection } from "@/lib/preOpSizing.mjs";
 
 // ─── PDF Generator ────────────────────────────────────────────────────────────
 
@@ -25,6 +26,7 @@ async function generateFullPDF(caseData) {
   const RED   = [220, 38, 38];
   const LIGHT = [241, 245, 249];
   const MID   = [100, 116, 139];
+  const primarySelection = getPrimarySizeSelection(caseData);
 
   const fill  = (rgb) => doc.setFillColor(...rgb);
   const text  = (rgb) => doc.setTextColor(...rgb);
@@ -73,7 +75,7 @@ async function generateFullPDF(caseData) {
 
   const preRows = [
     ["Rencana Komponen", caseData.implantLabel || "—"],
-    ["Ukuran Primer",   caseData.preOpSizeNum != null ? String(caseData.preOpSizeNum) : "—"],
+    ["Ukuran Primer", primarySelection?.label || (caseData.preOpSizeNum != null ? String(caseData.preOpSizeNum) : "—")],
     ["Tanggal Templating", caseData.savedAt ? new Date(caseData.savedAt).toLocaleDateString("id-ID") : "—"],
   ];
   let preY = y + 13;
@@ -114,19 +116,20 @@ async function generateFullPDF(caseData) {
   }
 
   // ── AKURASI COMPARISON ────────────────────────────────────────────────────
-  if (hasPostOp && caseData.preOpSizeNum != null && caseData.actualSizeNum != null) {
+  if (hasPostOp && primarySelection && caseData.actualSizeNum != null) {
     need(32);
-    const diff = caseData.actualSizeNum - caseData.preOpSizeNum;
+    const comparison = compareActualToSelection(primarySelection, caseData.actualSizeNum);
+    const diff = comparison?.diff ?? 0;
     const accuracyTier = classifyImplantAccuracy(diff);
-    const accColor = accuracyTier === "exact" ? GREEN : accuracyTier === "close" ? AMBER : RED;
-    const accLabel = accuracyTier === "exact" ? "Exact Match ✓" : accuracyTier === "close" ? `Within ±1 (Δ ${diff > 0 ? "+" : ""}${diff.toFixed(1)})` : `Di luar ±1 (Δ ${diff > 0 ? "+" : ""}${diff.toFixed(1)})`;
+    const accColor = comparison?.inRange || accuracyTier === "exact" ? GREEN : accuracyTier === "close" ? AMBER : RED;
+    const accLabel = comparison?.inRange ? "Dalam rentang ✓" : accuracyTier === "exact" ? "Exact Match ✓" : accuracyTier === "close" ? `Within ±1 (Δ ${diff > 0 ? "+" : ""}${diff.toFixed(1)})` : `Di luar ±1 (Δ ${diff > 0 ? "+" : ""}${diff.toFixed(1)})`;
 
     fill(LIGHT); doc.roundedRect(M, y, CW, 24, 3, 3, "F");
     fill(accColor); doc.roundedRect(M, y, 3, 24, 3, 3, "F");
     text(accColor); font(9, "bold");
     doc.text("Akurasi Templating", M + 7, y + 7);
     font(8.5, "normal");
-    text(NAVY); doc.text(`Pre-Op: ${caseData.preOpSizeNum}  →  Actual: ${caseData.actualSizeNum}`, M + 7, y + 14);
+    text(NAVY); doc.text(`Pre-Op: ${primarySelection.label}  →  Actual: ${caseData.actualSizeNum}`, M + 7, y + 14);
     text(accColor); doc.text(accLabel, M + 90, y + 14);
     bump(30);
   }

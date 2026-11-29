@@ -298,7 +298,8 @@
 .layerGroup h3 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 6px; font-size: 11px; color: var(--pw-muted); }
 .layerGroup h3 span { font-size: 10px; font-weight: 400; }
 .layerRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 3px; padding: 5px; margin-bottom: 5px; border: 1px solid var(--pw-line); border-radius: 6px; min-width: 0; }
-.layerRow[data-selected="true"] { border-color: var(--pw-accent); background: color-mix(in srgb, var(--pw-accent) 8%, transparent); box-shadow: inset 2px 0 var(--pw-accent); }
+.layerRow[data-selected="true"] { border-color: var(--pw-accent); background: color-mix(in srgb, var(--pw-accent) 20%, var(--pw-panel)); box-shadow: inset 3px 0 var(--pw-accent), 0 0 0 1px color-mix(in srgb, var(--pw-accent) 24%, transparent); }
+.layerRow[data-selected="true"] .layerName > span { color: var(--pw-accent); font-weight: 750; }
 .layerRow .layerStackActions { border-top: 1px solid var(--pw-line); }
 .layerName:focus-visible { outline: 2px solid var(--pw-accent); outline-offset: 1px; }
 .layerName { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; color: var(--pw-text); }
@@ -1239,9 +1240,9 @@
 .logTabs button { display: grid; justify-items: center; align-content: center; gap: 4px; position: relative; min-height: 54px; padding: 6px 2px; border: 1px solid transparent; border-radius: 6px; font-size: 10px; }
 .logTabs button[aria-selected="true"] { background: var(--pw-tint); border-color: var(--pw-line); }
 .logTabs button small { position: absolute; top: 3px; right: 4px; font-size: 8px; font-variant-numeric: tabular-nums; }
-.logSearch { display: flex; align-items: center; gap: 6px; margin: 8px 0; padding: 0 8px; min-width: 0; border: 1px solid var(--pw-line); border-radius: 6px; background: var(--pw-bg); color: var(--pw-muted); }
-.logSearch svg { flex-shrink: 0; }
-.workspace .logSearch input { width: 100%; min-width: 0; min-height: 36px; margin: 0; padding: 7px 0; border: 0; border-radius: 0; background: transparent; color: var(--pw-text); font-size: 12px; box-shadow: none; }
+.logSearch { display: flex; align-items: center; gap: 5px; margin: 6px 0; padding: 0 7px; min-width: 0; border: 1px solid var(--pw-line); border-radius: 6px; background: var(--pw-bg); color: var(--pw-muted); }
+.logSearch svg { width: 13px; height: 13px; flex-shrink: 0; }
+.workspace .logSearch input { width: 100%; min-width: 0; min-height: 30px; margin: 0; padding: 3px 0; border: 0; border-radius: 0; background: transparent; color: var(--pw-text); font-size: 11px; box-shadow: none; }
 .logSearch:focus-within { outline: 2px solid var(--pw-accent); outline-offset: 1px; }
 .workspace .logSearch input:focus { outline: none; }
 .measurementScroll { max-height: none; overflow: visible; margin: 4px 0 10px; border: 0; }
@@ -1276,7 +1277,7 @@
 .modalBackdrop:not(.objectSettingBackdrop) { background: rgba(0, 0, 0, 0.18); backdrop-filter: none; }
 @media (max-width: 1199px) {
   .logTabs button { min-height: 48px; }
-  .workspace .logSearch input { min-height: 40px; font-size: 16px; }
+  .workspace .logSearch input { min-height: 28px; padding-block: 2px; font-size: 11px; }
   .measurementItem { grid-template-columns: minmax(0, 1fr) auto; padding: 6px 0; }
   .measurementItemActions { flex-direction: row; align-items: center; }
   .measurementItemActions .button { min-width: 36px; min-height: 40px; }
@@ -1500,10 +1501,10 @@
 
 /* Planning Log table layout for the docked desktop panel and the mobile sheet. */
 .workspace .logTabs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 3px; margin: 0 0 7px; border: 1px solid var(--pw-line); border-radius: 7px; }
-.workspace .logTabs button { display: flex; align-items: center; justify-content: flex-start; gap: 5px; min-width: 0; min-height: 38px; padding: 4px 6px; font-size: 10px; text-align: left; }
-.workspace .logTabs button svg { flex: 0 0 15px; }
-.workspace .logTabs button span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace .logTabs button small { position: static !important; inset: auto; flex: 0 0 auto; min-width: 16px; padding: 2px 4px; border-radius: 5px; background: var(--pw-raised); color: var(--pw-muted); font-size: 8px; line-height: 1.2; text-align: center; }
+.workspace .logTabs button { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 16px auto; justify-items: center; align-content: center; gap: 2px; position: relative; min-width: 0; min-height: 48px; padding: 4px 3px; font-size: 10px; text-align: center; }
+.workspace .logTabs button svg { width: 15px; height: 15px; }
+.workspace .logTabs button span { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.workspace .logTabs button small { position: absolute !important; top: 2px; right: 3px; min-width: 15px; padding: 1px 3px; border-radius: 5px; background: var(--pw-raised); color: var(--pw-muted); font-size: 8px; line-height: 1.2; text-align: center; }
 .workspace .logTabs button[aria-selected="true"] small { background: var(--pw-accent); color: var(--pw-bg); }
 .workspace .logEmpty { min-height: 0; padding: 10px 8px; font-size: 10px; }
 .workspace .measurementTableHead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 3px 7px; color: var(--pw-muted); font-size: 8px; font-weight: 700; text-transform: uppercase; }
@@ -1537,25 +1538,28 @@
 @media (max-width: 699px) {
   .workspace .measurementMain { min-height: 46px; }
   .workspace .measurementItemActions .button { width: 34px; min-width: 34px; min-height: 34px; }
-  .sheet[data-section="log"] .logTabs button { display: flex; grid-auto-flow: initial; align-items: center; justify-items: initial; gap: 4px; min-width: 0; padding: 4px; text-align: left; }
-  .sheet[data-section="log"] .logTabs button span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sheet[data-section="log"] .logTabs button small { position: static; flex: 0 0 auto; min-width: 15px; padding: 2px 3px; }
+  .sheet[data-section="log"] .logTabs button { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 15px auto; grid-auto-flow: row; align-items: center; justify-items: center; gap: 2px; min-width: 0; min-height: 44px; padding: 3px 2px; text-align: center; }
+  .sheet[data-section="log"] .logTabs button span { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+  .sheet[data-section="log"] .logTabs button small { position: absolute !important; top: 1px; right: 2px; min-width: 14px; padding: 1px 3px; }
 }
 
 /* Compact Planning Log list: preserve row actions while reducing card height. */
 @media (max-width: 699px) {
   .sheet[data-section="log"][data-expanded="true"] .logTabs button {
-    min-height: 36px;
-    grid-template-columns: 14px minmax(0, 1fr) auto;
-    grid-auto-flow: column;
-    justify-items: start;
-    gap: 4px;
-    padding: 4px 5px;
-    text-align: left;
+    min-height: 44px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 15px auto;
+    grid-auto-flow: row;
+    justify-items: center;
+    gap: 2px;
+    padding: 3px 2px;
+    text-align: center;
   }
   .sheet[data-section="log"][data-expanded="true"] .logTabs button svg { width: 14px; height: 14px; }
   .sheet[data-section="log"][data-expanded="true"] .logTabs button small {
-    position: static;
+    position: absolute !important;
+    top: 1px;
+    right: 2px;
     min-width: 15px;
     padding: 2px 3px;
     border-radius: 4px;
@@ -1662,7 +1666,7 @@
 @media (max-width: 1199px) {
   .sheetContent[data-section="log"] .logSearch { gap: 4px; margin: 2px 0; padding: 0 5px; }
   .sheetContent[data-section="log"] .logSearch svg { width: 12px; height: 12px; }
-  .workspace .sheetContent[data-section="log"] .logSearch input { min-height: 26px; padding: 1px 0; line-height: 1.1; }
+  .workspace .sheetContent[data-section="log"] .logSearch input { min-height: 24px; padding: 0; line-height: 1.1; }
   .sheet[data-section="log"] .sheetHeader { gap: 2px; }
   .sheet[data-section="log"] .sheetHeader .handle { min-width: 0; }
   .sheet[data-section="log"] .sheetHeader > .button { flex: 0 0 32px; min-width: 32px; min-height: 32px; padding: 3px; }

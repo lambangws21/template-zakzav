@@ -11,6 +11,7 @@ import {
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT } from "@/lib/googleSheetImageUtils";
 import { accuracyToneClasses, classifyImplantAccuracy } from "@/lib/implantAccuracy";
+import { compareActualToSelection, getPrimarySizeSelection, parseSizeSelection } from "@/lib/preOpSizing.mjs";
 import RichTextEditor from "./RichTextEditor";
 
 const APPS_SCRIPT_URL = DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT;
@@ -203,11 +204,8 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
     // Pre-fill primary actual size from existing data
     setActualPrimary(patientCase.actualSizeNum != null ? String(patientCase.actualSizeNum) : "");
     // Pre-fill pre-op size from stored value or extract from implantLabel
-    setPreOpPrimary(
-      patientCase.preOpSizeNum != null
-        ? String(patientCase.preOpSizeNum)
-        : String(extractNum(patientCase.implantLabel) || ""),
-    );
+    const plannedPrimary = getPrimarySizeSelection(patientCase);
+    setPreOpPrimary(plannedPrimary?.label || String(extractNum(patientCase.implantLabel) || ""));
     // Pre-fill extras from existing actualImplantLabel (best-effort parsing)
     const prefillExtras = {};
     const actualParts = String(patientCase.actualImplantLabel || "").split(" · ");
@@ -266,19 +264,22 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
   // Parse pre-op reference values for extras from structured implantLabel
   const preOpExtras = useMemo(() => {
     const result = {};
-    if (!patientCase?.implantLabel) return result;
-    const parts = String(patientCase.implantLabel).split(" · ");
+    const structured = patientCase?.preOpComponents || {};
+    const parts = String(patientCase?.implantLabel || "").split(" · ");
     config.extras.forEach((ex) => {
+      if (structured[ex.key] != null && String(structured[ex.key]).trim()) {
+        result[ex.key] = String(structured[ex.key]).trim();
+        return;
+      }
       const match = parts.find((p) =>
         p.toLowerCase().startsWith(ex.label.toLowerCase() + ":")
       );
       if (match) {
-        const num = match.match(/:\s*([\d.]+)/);
-        if (num) result[ex.key] = num[1];
+        result[ex.key] = match.slice(match.indexOf(":") + 1).trim().replace(/\s*(mm|size)$/i, "");
       }
     });
     return result;
-  }, [patientCase?.implantLabel, config.extras]);
+  }, [patientCase?.implantLabel, patientCase?.preOpComponents, config.extras]);
 
   // Build label string from all components
   const buildActualLabel = () => {
@@ -295,9 +296,29 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
   };
 
   // Accuracy diff
-  const primaryDiff = actualPrimary !== "" && preOpPrimary !== ""
-    ? Number(actualPrimary) - Number(preOpPrimary)
+  const primarySelection = getPrimarySizeSelection({
+    ...patientCase,
+    preOpComponents: {
+      ...(patientCase?.preOpComponents || {}),
+      ...(preOpPrimary ? { [config.primary.key]: preOpPrimary } : {}),
+    },
+  });
+  const storedPrimarySelection = getPrimarySizeSelection(patientCase);
+  const primaryComparison = actualPrimary !== ""
+    ? compareActualToSelection(primarySelection, actualPrimary)
     : null;
+  const primaryDiff = primaryComparison?.diff ?? null;
+  const primaryMatches = primaryComparison?.inRange || (primaryDiff === 0);
+
+  const getPreOpPayload = () => {
+    const preOpComponents = { ...(patientCase?.preOpComponents || {}) };
+    if (preOpPrimary.trim()) preOpComponents[config.primary.key] = preOpPrimary.trim();
+    const parsedPreOp = parseSizeSelection(preOpPrimary);
+    return {
+      preOpComponents,
+      preOpSizeNum: parsedPreOp?.kind === "single" ? parsedPreOp.value : null,
+    };
+  };
 
   const handleSave = async () => {
     if (actualPrimary === "" && !buildActualLabel()) {
@@ -307,6 +328,7 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
     setSaving(true);
     setError("");
     try {
+      const preOpPayload = getPreOpPayload();
       if (!patientCase._cloud) {
         await apiCreateCase({
           ...patientCase,
@@ -316,15 +338,17 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
               ? patientCase.snapshot
               : "",
           hkaSummaryJson: JSON.stringify(patientCase.hkaSummary || []),
+          preOpComponentsJson: JSON.stringify(preOpPayload.preOpComponents),
           cupAssessmentJson: patientCase.cupAssessment ? JSON.stringify(patientCase.cupAssessment) : "",
           postOpPhotosJson: JSON.stringify(patientCase.postOpPhotos || []),
         });
       }
       const remote = await apiUpdateCase(patientCase.id, {
+        preOpComponentsJson: JSON.stringify(preOpPayload.preOpComponents),
         operationDate: operationDate || "",
         actualImplantLabel: buildActualLabel(),
-        actualSizeNum: actualPrimary !== "" ? Number(actualPrimary) : null,
-        preOpSizeNum: preOpPrimary !== "" ? Number(preOpPrimary) : null,
+        actualSizeNum: actualPrimary !== "" && Number.isFinite(Number(actualPrimary)) ? Number(actualPrimary) : null,
+        ...preOpPayload,
         postOpHka: postOpHka !== "" ? Number(postOpHka) : null,
         postOpNotes: postOpNotes.trim(),
         postOpPhotos,
@@ -336,10 +360,11 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
       }
       setDone(true);
       if (onSaved) onSaved(patientCase.id, {
+        preOpComponents: preOpPayload.preOpComponents,
         operationDate: operationDate || "",
         actualImplantLabel: buildActualLabel(),
-        actualSizeNum: actualPrimary !== "" ? Number(actualPrimary) : null,
-        preOpSizeNum: preOpPrimary !== "" ? Number(preOpPrimary) : null,
+        actualSizeNum: actualPrimary !== "" && Number.isFinite(Number(actualPrimary)) ? Number(actualPrimary) : null,
+        ...preOpPayload,
         postOpHka: postOpHka !== "" ? Number(postOpHka) : null,
         postOpNotes: postOpNotes.trim(),
         postOpPhotos: savedPhotos,
@@ -550,9 +575,9 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                             <Lock className="h-2.5 w-2.5 text-slate-400" />
                             {config.primary.label} Pre-Op
                           </span>
-                          {patientCase.preOpSizeNum != null ? (
+                          {storedPrimarySelection ? (
                             <div className="flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5">
-                              <span className="text-sm font-black text-blue-700">{preOpPrimary}</span>
+                              <span className="text-sm font-black text-blue-700">{storedPrimarySelection.label}</span>
                               {config.primary.unit !== "size" && (
                                 <span className="text-[9px] text-blue-400">{config.primary.unit}</span>
                               )}
@@ -590,17 +615,19 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
 
                       {/* Accuracy badge */}
                       <AnimatePresence>
-                        {primaryDiff !== null && (
+                        {primaryDiff !== null && primarySelection && (
                           <motion.div
                             initial={{ opacity: 0, y: -4 }}
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0 }}
-                            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-[10px] font-black ${accuracyToneClasses(primaryDiff)}`}
+                            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-[10px] font-black ${primaryMatches ? "bg-emerald-50 text-emerald-700" : accuracyToneClasses(primaryDiff)}`}
                           >
-                            <ArrowRight className="h-3 w-3 shrink-0" />
-                            {classifyImplantAccuracy(primaryDiff) === "exact"
-                              ? "✅ Exact match — templating akurat"
-                              : `Selisih ${primaryDiff > 0 ? "+" : ""}${primaryDiff.toFixed(1)} ${config.primary.unit} — actual ${primaryDiff > 0 ? "lebih besar" : "lebih kecil"}`}
+                            {primaryMatches ? <CheckCircle2 className="h-3 w-3 shrink-0" /> : <ArrowRight className="h-3 w-3 shrink-0" />}
+                            {primaryComparison?.inRange
+                              ? `Sesuai rencana — aktual ${actualPrimary} berada dalam rentang ${primarySelection.label}`
+                              : primaryDiff === 0
+                                ? "Sesuai rencana — ukuran aktual sama"
+                                : `Tidak sesuai — selisih ${primaryDiff > 0 ? "+" : ""}${primaryDiff.toFixed(1)} ${config.primary.unit}`}
                           </motion.div>
                         )}
                       </AnimatePresence>

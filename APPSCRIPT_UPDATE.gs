@@ -152,6 +152,7 @@ const PATIENT_CASES_HEADERS = [
   "cupAssessmentJson",
   "postOpPhotosJson",
   "prePhotosJson",
+  "preOpComponentsJson",
 ];
 
 
@@ -189,6 +190,7 @@ function readPatientCases_() {
       cupAssessmentJson: String(row[20] || ""),
       postOpPhotosJson: String(row[21] || ""),
       prePhotosJson: String(row[22] || "[]"),
+      preOpComponentsJson: String(row[23] || "{}"),
     };
   }).filter(function (item) { return item.id; });
 }
@@ -254,6 +256,7 @@ function createPatientCase_(payload) {
     String(data.cupAssessmentJson || ""),
     "[]",
     "[]",
+    String(data.preOpComponentsJson || "{}"),
   ];
   sheet.appendRow(row);
 
@@ -291,6 +294,7 @@ function updatePatientCase_(payload) {
   if (data.preOpSizeNum !== undefined && data.preOpSizeNum !== null && data.preOpSizeNum !== "") {
     row[13] = Number(data.preOpSizeNum);
   }
+  if (data.preOpComponentsJson !== undefined) row[23] = String(data.preOpComponentsJson || "{}");
   if (data.operationDate !== undefined) row[14] = String(data.operationDate || "");
   if (data.actualImplantLabel !== undefined) row[15] = String(data.actualImplantLabel || "");
   if (data.actualSizeNum !== undefined && data.actualSizeNum !== null && data.actualSizeNum !== "") {

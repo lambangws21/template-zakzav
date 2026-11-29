@@ -362,6 +362,7 @@ import {
   toLayerShapeLocal,
   imagePointToLayerCanvasPoint,
   getLayerDisplaySize,
+  resizeLayerByFactor,
   isEditableMaskLayer,
   transformLayerLocalPoint,
   getLayerMaskDisplayPoints,
@@ -1319,7 +1320,7 @@ export default function XrayCalibrationWorkspace({
   const [actualMmInput, setActualMmInput] = useState("10");
   const [actualUnit, setActualUnit] = useState("cm");
   const [magnificationFactorInput, setMagnificationFactorInput] =
-    useState("115");
+    useState("100");
   const [anatomicalRefSizeMm, setAnatomicalRefSizeMm] = useState("46");
   const [calibrationDraftStrokeWidth, setCalibrationDraftStrokeWidth] =
     useState(DEFAULT_LINE_STROKE_WIDTH);
@@ -1869,6 +1870,14 @@ export default function XrayCalibrationWorkspace({
       cropDraftRafRef.current = null;
       setCropDraftPoints(pendingDraft);
     });
+  }, []);
+
+  const cancelScheduledCropDraft = useCallback(() => {
+    if (cropDraftRafRef.current !== null) {
+      window.cancelAnimationFrame(cropDraftRafRef.current);
+      cropDraftRafRef.current = null;
+    }
+    cropDraftRafValueRef.current = null;
   }, []);
 
   const [simpleQuickPanelMinimized, setSimpleQuickPanelMinimized] =
@@ -3832,29 +3841,9 @@ export default function XrayCalibrationWorkspace({
         setNotice("Layer terkunci. Buka Lock dulu untuk scale.");
         return;
       }
-      const safeFactor = Number(factor);
-      if (!Number.isFinite(safeFactor) || safeFactor <= 0) return;
-      updateLayerById(selectedCutLayer.id, (layer) => {
-        const currentWidth = Number(
-          layer.displayWidth || layer.sourceWidth || layer.width || 16,
-        );
-        const currentHeight = Number(
-          layer.displayHeight || layer.sourceHeight || layer.height || 16,
-        );
-        return {
-          ...layer,
-          displayWidth: clamp(
-            currentWidth * safeFactor,
-            16,
-            Math.max(200, (modelWidth || currentWidth) * 2),
-          ),
-          displayHeight: clamp(
-            currentHeight * safeFactor,
-            16,
-            Math.max(200, (modelHeight || currentHeight) * 2),
-          ),
-        };
-      });
+      updateLayerById(selectedCutLayer.id, (layer) =>
+        resizeLayerByFactor(layer, Number(factor), modelWidth, modelHeight),
+      );
     },
     [modelHeight, modelWidth, selectedCutLayer, updateLayerById],
   );
@@ -4049,6 +4038,13 @@ export default function XrayCalibrationWorkspace({
           detail: "Isi diameter head/implant (mm) dengan angka valid.",
         };
       }
+      if (!Number.isFinite(magFactor) || magFactor < 50 || magFactor > 200) {
+        return {
+          status: "bad",
+          title: "QC: Faktor magnifikasi",
+          detail: "Isi faktor pembesaran antara 50% dan 200%.",
+        };
+      }
       const referenceMagCircle = calibrationReferenceCircle;
       if (referenceMagCircle) {
         const diameterPx = Number(referenceMagCircle.radius) * 2;
@@ -4065,14 +4061,7 @@ export default function XrayCalibrationWorkspace({
         return {
           status,
           title: "QC: Circle head reference",
-          detail: `Diameter referensi: ${realSizeMm}mm. Diameter circle: ${diameterPx.toFixed(1)}px. Kalibrasi memakai angka ini langsung.`,
-        };
-      }
-      if (!Number.isFinite(magFactor) || magFactor <= 0) {
-        return {
-          status: "bad",
-          title: "QC: Faktor magnifikasi",
-          detail: "Isi faktor magnifikasi (%) dengan angka valid.",
+          detail: `Diameter referensi ${realSizeMm}mm pada pembesaran ${Number.isFinite(magFactor) ? magFactor : 100}%. Skala mm/px dikoreksi terhadap faktor pembesaran. Diameter circle ${diameterPx.toFixed(1)}px.`,
         };
       }
       const referenceMagLine = calibrationReferenceLine;
@@ -6020,10 +6009,10 @@ export default function XrayCalibrationWorkspace({
   );
   // ────────────────────────────────────────────────────────────────────────────
 
-  const fitImageToViewport = useCallback(() => {
+  const fitSizeToViewport = useCallback((size) => {
     if (
-      !orientedSize.width ||
-      !orientedSize.height ||
+      !size.width ||
+      !size.height ||
       !viewport.width ||
       !viewport.height
     ) {
@@ -6045,8 +6034,8 @@ export default function XrayCalibrationWorkspace({
     const safeWidth = Math.max(viewport.width - CANVAS_EDGE_SAFE_INSET * 2, 80);
     const safeHeight = Math.max(visibleHeight - CANVAS_EDGE_SAFE_INSET * 2, 80);
     const fittedScale = Math.min(
-      safeWidth / orientedSize.width,
-      safeHeight / orientedSize.height,
+      safeWidth / size.width,
+      safeHeight / size.height,
     );
     const nextScale = clamp(fittedScale, MIN_SCALE, 1);
 
@@ -6054,10 +6043,10 @@ export default function XrayCalibrationWorkspace({
       scale: nextScale,
       x:
         CANVAS_EDGE_SAFE_INSET +
-        (safeWidth - orientedSize.width * nextScale) / 2,
+        (safeWidth - size.width * nextScale) / 2,
       y:
         CANVAS_EDGE_SAFE_INSET +
-        (safeHeight - orientedSize.height * nextScale) / 2,
+        (safeHeight - size.height * nextScale) / 2,
     });
   }, [
     isPlanningLayout,
@@ -6065,11 +6054,13 @@ export default function XrayCalibrationWorkspace({
     mobileCanvasFocusMode,
     isTabletViewport,
     isMobileViewport,
-    orientedSize.height,
-    orientedSize.width,
     viewport.height,
     viewport.width,
   ]);
+
+  const fitImageToViewport = useCallback(() => {
+    fitSizeToViewport(orientedSize);
+  }, [fitSizeToViewport, orientedSize]);
 
   useEffect(() => {
     if (isPlanningLayout || !isSimpleUiMode || !isMobileViewport || !image)
@@ -6423,6 +6414,7 @@ export default function XrayCalibrationWorkspace({
       message = "Canvas di-unlock. State drag/rotate/scale dan selection direset.",
     ) => {
       if (interactionRef.current.mode === "cropSelect") {
+        cancelScheduledCropDraft();
         setCropDraftPoints(null);
       }
       resetMobileGestureState();
@@ -6449,6 +6441,7 @@ export default function XrayCalibrationWorkspace({
       setNotice(message);
     },
     [
+      cancelScheduledCropDraft,
       clearActiveCanvasSelection,
       resetMobileGestureState,
       restoreMobilePrecisionView,
@@ -6828,7 +6821,16 @@ export default function XrayCalibrationWorkspace({
         return false;
       }
 
-      const factor = realSizeMm / diameterPx;
+      const magnificationPercent = Number(magnificationFactorInput);
+      if (
+        !Number.isFinite(magnificationPercent) ||
+        magnificationPercent < 50 ||
+        magnificationPercent > 200
+      ) {
+        if (!silent) setNotice("Skala pembesaran harus di antara 50% dan 200%.");
+        return false;
+      }
+      const factor = realSizeMm / diameterPx / (magnificationPercent / 100);
       const zoomPercent = Number(sourceZoomPercent);
       const normalizedAt100Mag =
         Number.isFinite(zoomPercent) && zoomPercent > 0
@@ -6850,7 +6852,7 @@ export default function XrayCalibrationWorkspace({
                 ...circle,
                 calibrationHeadCircle: true,
                 targetMm: realSizeMm,
-                targetApparentMm: realSizeMm,
+                targetApparentMm: realSizeMm * (magnificationPercent / 100),
                 color: circle.color || "#ec4899",
                 source: circle.source || "headCalibration",
               }
@@ -6859,7 +6861,7 @@ export default function XrayCalibrationWorkspace({
       );
       if (!silent) {
         setNotice(
-          `Kalibrasi circle head aktif. Diameter referensi ${realSizeMm}mm. Faktor: ${factor.toFixed(6)} mm/px.`,
+          `Kalibrasi circle head aktif. Diameter ${realSizeMm}mm, pembesaran ${magnificationPercent}%. Faktor terkoreksi: ${factor.toFixed(6)} mm/px.`,
         );
       }
       return true;
@@ -6867,6 +6869,7 @@ export default function XrayCalibrationWorkspace({
     [
       anatomicalRefSizeMm,
       calibrationCircleId,
+      magnificationFactorInput,
       selectedCircle,
       sourceZoomPercent,
     ],
@@ -8520,6 +8523,7 @@ export default function XrayCalibrationWorkspace({
         setMmPerPixelAt100Input(payload.mmPerPixelAt100Input || "0.63");
         setActualMmInput(payload.actualMmInput || "10");
         setActualUnit(payload.actualUnit || "cm");
+        setMagnificationFactorInput(payload.magnificationFactorInput || "100");
         setCalibrationDraftStrokeWidth(
           clamp(
             Number(payload.calibrationDraftStrokeWidth) ||
@@ -20608,18 +20612,19 @@ export default function XrayCalibrationWorkspace({
     }
     const x = Math.max(0, Math.round((cropRect?.x || 0) + Math.min(startX, endX)));
     const y = Math.max(0, Math.round((cropRect?.y || 0) + Math.min(startY, endY)));
-    setCropRect({
+    const nextCrop = {
       x,
       y,
       width: Math.min(Math.round(width), imageWidth - x),
       height: Math.min(Math.round(height), imageHeight - y),
-    });
+    };
+    setCropRect(nextCrop);
     setCropDraftPoints(null);
     setCropToolActive(false);
-    setTimeout(() => fitImageToViewport(), 0);
+    fitSizeToViewport(getOrientedSize(nextCrop.width, nextCrop.height, rotation));
     setNotice("Crop diterapkan. Klik 'Reset Crop' untuk kembali ke gambar penuh.");
     return true;
-  }, [cropRect, fitImageToViewport, imageHeight, imageWidth]);
+  }, [cropRect, fitSizeToViewport, imageHeight, imageWidth, rotation]);
 
   const handlePointerUp = useCallback(
     (event) => {
@@ -20663,11 +20668,7 @@ export default function XrayCalibrationWorkspace({
         interactionCanvasRectRef.current = null;
         releaseActivePointerCapture();
         restoreMobilePrecisionView();
-        if (cropDraftRafRef.current !== null) {
-          window.cancelAnimationFrame(cropDraftRafRef.current);
-          cropDraftRafRef.current = null;
-        }
-        cropDraftRafValueRef.current = null;
+        cancelScheduledCropDraft();
         if (isSimpleUiMode && isMobileViewport) {
           setCropDraftPoints({ ...draft, awaitingConfirmation: true });
           setNotice("Geser sudut untuk menyesuaikan area, lalu pilih Terapkan crop.");
@@ -20916,6 +20917,7 @@ export default function XrayCalibrationWorkspace({
       calibrationCircleId,
       calibrationLineId,
       calibrationMode,
+      cancelScheduledCropDraft,
       clampViewToViewport,
       clearMobileGesturePointers,
       clearMobilePinchGesture,
@@ -20924,17 +20926,12 @@ export default function XrayCalibrationWorkspace({
       clearSnapPreview,
       completeDraftFreeLine,
       calibrationDraftStrokeWidth,
-      cropRect,
-      cropToolActive,
       draftCirclePoints,
       draftFreeLine,
       draftLine,
-      fitImageToViewport,
       focusCalibrationStep,
       getIdleTool,
       hasCalibration,
-      imageHeight,
-      imageWidth,
       isMobileViewport,
       isPlanningLayout,
       isSimpleUiMode,
@@ -21019,7 +21016,7 @@ export default function XrayCalibrationWorkspace({
       ) {
         return;
       }
-      handlePointerUp();
+      handlePointerUp(event);
     };
     const finishPointerCancel = (event) => {
       if (
@@ -21172,7 +21169,18 @@ export default function XrayCalibrationWorkspace({
         setNotice("Isi nilai mm/px pada zoom 100% dengan angka valid.");
         return false;
       }
-      const factorFromZoom = baseFactorAt100 * (100 / zoomPercent);
+      const magnificationPercent = Number(magnificationFactorInput);
+      if (
+        !Number.isFinite(magnificationPercent) ||
+        magnificationPercent < 50 ||
+        magnificationPercent > 200
+      ) {
+        setNotice("Skala pembesaran harus di antara 50% dan 200%.");
+        return false;
+      }
+      const factorFromZoom =
+        (baseFactorAt100 * (100 / zoomPercent)) /
+        (magnificationPercent / 100);
       setMmPerPixel(factorFromZoom);
       setCalibrationLineId(null);
       setNotice(
@@ -21201,8 +21209,8 @@ export default function XrayCalibrationWorkspace({
       }
       const magFactor = Number(magnificationFactorInput);
       const realSizeMm = Number(anatomicalRefSizeMm);
-      if (!Number.isFinite(magFactor) || magFactor <= 0) {
-        setNotice("Isi faktor magnifikasi (%) dengan angka valid.");
+      if (!Number.isFinite(magFactor) || magFactor < 50 || magFactor > 200) {
+        setNotice("Skala pembesaran harus di antara 50% dan 200%.");
         return false;
       }
       if (!Number.isFinite(realSizeMm) || realSizeMm <= 0) {
@@ -21215,9 +21223,7 @@ export default function XrayCalibrationWorkspace({
         return false;
       }
       const apparentSizeMm = realSizeMm * (magFactor / 100);
-      // The reference is already a known real-world size. Applying the
-      // magnification percentage again inflated every subsequent measurement.
-      const factor = realSizeMm / lenPx;
+      const factor = realSizeMm / lenPx / (magFactor / 100);
       const normalizedAt100Mag = factor * (Number(sourceZoomPercent) / 100);
       setMmPerPixel(factor);
       setCalibrationLineId(referenceMagLine.id);
@@ -21226,7 +21232,7 @@ export default function XrayCalibrationWorkspace({
         setMmPerPixelAt100Input(normalizedAt100Mag.toFixed(6));
       }
       setNotice(
-        `Kalibrasi magnifikasi aktif. Referensi nyata: ${realSizeMm}mm (estimasi tampak ${apparentSizeMm.toFixed(1)}mm pada ${magFactor}%). Faktor: ${factor.toFixed(6)} mm/px.`,
+        `Kalibrasi magnifikasi aktif. Referensi nyata: ${realSizeMm}mm, tampak ≈${apparentSizeMm.toFixed(1)}mm (${magFactor}%). Faktor terkoreksi: ${factor.toFixed(6)} mm/px.`,
       );
       return true;
     }
@@ -21270,7 +21276,7 @@ export default function XrayCalibrationWorkspace({
       setMmPerPixelAt100Input(normalizedAt100.toFixed(6));
     }
     setNotice(
-      `Kalibrasi garis berhasil (zoom source ${zoomPercent.toFixed(2)}%). ${qcText}: estimasi error ±${estimatedErrorPct.toFixed(2)}%.`,
+      `Kalibrasi garis berhasil dari ruler (${zoomPercent.toFixed(2)}% zoom source). ${qcText}: estimasi error ±${estimatedErrorPct.toFixed(2)}%.`,
     );
     return true;
   }, [

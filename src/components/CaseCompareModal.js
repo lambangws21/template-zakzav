@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, ChevronDown, CheckCircle2, ArrowRight } from "lucide-react";
 import { richTextToPlainText } from "./RichTextEditor";
 import { classifyImplantAccuracy } from "@/lib/implantAccuracy";
+import { compareActualToSelection, getPrimarySizeSelection } from "@/lib/preOpSizing.mjs";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -35,12 +36,14 @@ function snapshotSrc(url) {
   return `/api/google-drive-image?src=${encodeURIComponent(url)}`;
 }
 
-function DeltaBadge({ pre, act }) {
-  if (pre == null || act == null) return <span className="text-slate-400 text-[9px]">—</span>;
-  const p = parseFloat(pre);
+function DeltaBadge({ selection, act }) {
+  if (!selection || act == null) return <span className="text-slate-400 text-[9px]">—</span>;
   const a = parseFloat(act);
-  if (isNaN(p) || isNaN(a)) return <span className="text-slate-400 text-[9px]">—</span>;
-  const diff = a - p;
+  if (isNaN(a)) return <span className="text-slate-400 text-[9px]">—</span>;
+  const comparison = compareActualToSelection(selection, a);
+  if (comparison?.inRange) return <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[8px] font-black text-emerald-600">Dalam rentang ✓</span>;
+  const diff = comparison?.diff;
+  if (diff == null) return <span className="text-slate-400 text-[9px]">—</span>;
   const accuracyTier = classifyImplantAccuracy(diff);
   const cls = accuracyTier === "exact" ? "text-emerald-600 bg-emerald-50" :
               accuracyTier === "close" ? "text-amber-600 bg-amber-50" :
@@ -68,6 +71,7 @@ function CaseColumn({ c, label, color }) {
   const allKeys   = Array.from(new Set([...Object.keys(preComps), ...Object.keys(actComps)]));
   const hasPostOp = Boolean(c.actualImplantLabel || c.actualSizeNum != null);
   const imgSrc    = snapshotSrc(c.snapshot || c.snapshotUrl);
+  const primarySelection = getPrimarySizeSelection(c);
 
   const BORDER = color === "blue" ? "border-blue-200" : "border-violet-200";
   const HEAD   = color === "blue" ? "bg-blue-600" : "bg-violet-600";
@@ -128,14 +132,14 @@ function CaseColumn({ c, label, color }) {
         )}
 
         {/* Accuracy */}
-        {hasPostOp && c.preOpSizeNum != null && c.actualSizeNum != null && (
+        {hasPostOp && primarySelection && c.actualSizeNum != null && (
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-center">
             <p className="text-[8px] text-slate-400">Akurasi Primer</p>
             <div className="mt-1 flex items-center justify-center gap-1.5">
-              <span className="text-[10px] font-black text-slate-600">{c.preOpSizeNum}</span>
+              <span className="text-[10px] font-black text-slate-600">{primarySelection.label}</span>
               <ArrowRight className="h-3 w-3 text-slate-400" />
               <span className="text-[10px] font-black text-slate-600">{c.actualSizeNum}</span>
-              <DeltaBadge pre={c.preOpSizeNum} act={c.actualSizeNum} />
+              <DeltaBadge selection={primarySelection} act={c.actualSizeNum} />
             </div>
           </div>
         )}
@@ -175,6 +179,14 @@ export default function CaseCompareModal({ isOpen, onClose, cases = [], initialC
   const [caseB, setCaseB] = useState(null);
   const [pickingSlot, setPickingSlot] = useState(null); // "A" | "B" | null
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setCaseA(initialCase || null);
+    setCaseB(null);
+    setPickingSlot(null);
+    setSearch("");
+  }, [isOpen, initialCase?.id]);
 
   const filteredCases = useMemo(() => {
     const q = search.toLowerCase();

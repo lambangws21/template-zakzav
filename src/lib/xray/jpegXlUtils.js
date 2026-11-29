@@ -11,7 +11,7 @@ export function isJpegXlFile(file) {
 }
 
 async function getJxlDecoder() {
-  const codec = await import("@jsquash/jxl/decode");
+  const codec = await import("@jsquash/jxl/decode.js");
   if (!decoderReady) {
     decoderReady = fetch(`${JXL_CODEC_BASE}jxl_dec.wasm`, {
       cache: "force-cache",
@@ -38,17 +38,19 @@ async function getJxlDecoder() {
 }
 
 async function getJxlEncoder() {
-  const codec = await import("@jsquash/jxl/encode");
   if (!encoderReady) {
-    encoderReady = codec.init({
-      locateFile: (filename) => `${JXL_CODEC_BASE}${filename}`,
-    }).catch((error) => {
-      encoderReady = null;
-      throw error;
-    });
+    // The single-threaded codec runs without cross-origin isolation or worker chunks.
+    encoderReady = import("@jsquash/jxl/codec/enc/jxl_enc.js")
+      .then(({ default: createEncoder }) => createEncoder({
+        noInitialRun: true,
+        locateFile: (filename) => `${JXL_CODEC_BASE}${filename}`,
+      }))
+      .catch((error) => {
+        encoderReady = null;
+        throw error;
+      });
   }
-  await encoderReady;
-  return codec.default;
+  return encoderReady;
 }
 
 function canvasToBlob(canvas, type) {
@@ -101,7 +103,16 @@ export async function encodeCanvasAsJxl(canvas) {
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Canvas export tidak dapat dibaca.");
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-  const encode = await getJxlEncoder();
-  const encoded = await encode(pixels, { lossless: true, effort: 4 });
+  const [encoder, { defaultOptions }] = await Promise.all([
+    getJxlEncoder(),
+    import("@jsquash/jxl/meta.js"),
+  ]);
+  const encoded = encoder.encode(pixels.data, pixels.width, pixels.height, {
+    ...defaultOptions,
+    lossless: true,
+    quality: 100,
+    effort: 4,
+  });
+  if (!encoded) throw new Error("Gagal mengenkode gambar JPEG XL.");
   return new Blob([encoded], { type: "image/jxl" });
 }

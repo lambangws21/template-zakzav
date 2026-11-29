@@ -97,7 +97,7 @@ export default function CalibrationWizard({
   hasCalibration = false,
   measurementUnit = "cm",
   onStartTemplating,
-  magnificationFactor = "115",
+  magnificationFactor = "100",
   onMagnificationFactorChange,
   anatomicalRefSizeMm = "46",
   onAnatomicalRefSizeMmChange,
@@ -113,6 +113,7 @@ export default function CalibrationWizard({
   const [estimateApplyPulse, setEstimateApplyPulse] = useState(false);
   const [canvasEditCompact, setCanvasEditCompact] = useState(false);
   const estimatePulseTimerRef = useRef(null);
+  const dragBoundsRef = useRef(null);
   const dragControls = useDragControls();
 
 
@@ -235,12 +236,6 @@ export default function CalibrationWizard({
     onSourceZoomPercentChange?.("100");
     onCreatePresetLine?.(mm);
   };
-  const selectBallPreset = () => {
-    onCalibrationModeChange?.("magnification");
-    onAnatomicalRefSizeMmChange?.("25");
-    onAutoHeadLine?.(25);
-    if (isMobile) setCanvasEditCompact(true);
-  };
   const applyAndContinue = () => {
     const ok = onSave?.();
     if (ok) onStartTemplating?.();
@@ -298,6 +293,7 @@ export default function CalibrationWizard({
       {/* Non-interactive layer — keeps panel above canvas without blocking interactions */}
       <motion.div
         key="cw-backdrop"
+        ref={dragBoundsRef}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -309,25 +305,29 @@ export default function CalibrationWizard({
       {/* Panel — phone and tablet share the same compact bottom sheet. */}
       <motion.div
         key="cw-panel"
-        initial={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, x: -48, scale: 0.94 }}
-        animate={isMobile ? { opacity: 1, y: 0 } : { opacity: 1, x: 0, scale: 1 }}
-        exit={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, x: -36, scale: 0.96 }}
+        initial={{ opacity: 0, y: 16, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 12, scale: 0.98 }}
         transition={isMobile ? { ...SPRING, damping: 32, stiffness: 340 } : SPRING}
-        drag="y"
+        drag
         dragControls={dragControls}
         dragListener={false}
         dragMomentum={false}
         dragElastic={0.04}
-        dragConstraints={isMobile ? { top: -240, bottom: 180 } : { top: -360, bottom: 0 }}
+        dragConstraints={dragBoundsRef}
         className={
           isCompactCanvasEdit
-            ? "fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+74px)] z-[95] mx-auto w-[min(430px,calc(100vw-16px))] rounded-[16px] p-2 text-slate-800 cw-card font-sans"
+            ? "fixed left-1/2 top-1/2 z-[95] max-h-[min(76dvh,620px)] w-[min(390px,calc(100vw-24px))] overflow-y-auto rounded-[16px] p-2 text-slate-800 cw-card font-sans"
           : isMobile
-            ? "fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+68px)] z-[95] mx-auto max-h-[36dvh] w-[min(320px,calc(100vw-16px))] touch-pan-y overscroll-contain overflow-y-auto rounded-lg p-2 text-slate-800 cw-card font-sans"
-            : "fixed bottom-3 left-3 z-[95] w-[min(360px,calc(100vw-24px))] max-h-[min(58vh,480px)] touch-pan-y overscroll-contain overflow-y-auto rounded-[16px] p-2.5 text-slate-800 cw-card font-sans"
+            ? "fixed left-1/2 top-1/2 z-[95] max-h-[min(76dvh,620px)] w-[min(360px,calc(100vw-24px))] touch-pan-y overscroll-contain overflow-y-auto rounded-[14px] p-2 text-slate-800 cw-card font-sans"
+            : "fixed left-1/2 top-1/2 z-[95] max-h-[min(76vh,640px)] w-[min(380px,calc(100vw-32px))] touch-pan-y overscroll-contain overflow-y-auto rounded-[16px] p-2.5 text-slate-800 cw-card font-sans"
         }
+        onPointerDown={(event) => {
+          if (event.target.closest?.("button, input, select, textarea, [role='slider']")) return;
+          dragControls.start(event);
+        }}
         onClick={(e) => e.stopPropagation()}
-        style={{ scrollbarWidth: "none" }}
+        style={{ scrollbarWidth: "none", translate: "-50% -50%" }}
       >
         {/* Mobile drag handle */}
         <button type="button" aria-label="Geser panel kalibrasi"
@@ -407,38 +407,30 @@ export default function CalibrationWizard({
           </button>
         </div>
 
-        {/* Head Ref keeps the full navigation. Line calibration uses one compact flow on every viewport. */}
-        {!isLineMode ? <>
-        <div className="mb-2 grid grid-cols-2 gap-1 rounded-[12px] p-1 cw-pressed">
-          <button type="button" onClick={() => onCalibrationModeChange?.("line")}
-            className={`rounded-[12px] py-2 text-[10px] font-black transition-all ${isLineMode ? "cw-active" : "text-slate-500"}`}>
+        <div className="mb-2 grid grid-cols-2 gap-1 rounded-[12px] p-1 cw-pressed" role="tablist" aria-label="Metode kalibrasi">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isLineMode}
+            onClick={() => onCalibrationModeChange?.("line")}
+            className={`rounded-[10px] py-2 text-[10px] font-black transition-all ${isLineMode ? "cw-active" : "text-slate-500"}`}
+          >
             Garis Ruler
           </button>
-          <button type="button" onClick={() => onCalibrationModeChange?.("magnification")}
-            className={`rounded-[12px] py-2 text-[10px] font-black transition-all ${isMagMode ? "cw-active" : "text-slate-500"}`}>
-            Head Ref
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isMagMode}
+            onClick={() => onCalibrationModeChange?.("magnification")}
+            className={`rounded-[10px] py-2 text-[10px] font-black transition-all ${isMagMode ? "cw-active" : "text-slate-500"}`}
+          >
+            Skala Pembesaran
           </button>
         </div>
-
-        <div className="mb-2 grid grid-cols-3 gap-1.5" aria-label="Preset kalibrasi">
-          <button type="button" onClick={selectBallPreset}
-            className="min-h-9 rounded-[10px] px-1.5 text-[9px] font-black text-blue-600 cw-btn">
-            Ball 25 mm
-          </button>
-          <button type="button" onClick={() => selectRulerPreset(100)}
-            className="min-h-9 rounded-[10px] px-1.5 text-[9px] font-black text-slate-600 cw-btn">
-            Ruler 10 cm
-          </button>
-          <button type="button" onClick={() => selectRulerPreset(130)}
-            className="min-h-9 rounded-[10px] px-1.5 text-[9px] font-black text-slate-600 cw-btn">
-            Ruler 13 cm
-          </button>
-        </div>
-        </> : null}
 
         {isLineMode ? (
           <div className="space-y-2">
-            <div className="grid grid-cols-3 gap-1 rounded-[11px] p-1 cw-pressed" aria-label="Preset kalibrasi">
+            <div className="grid grid-cols-2 gap-1 rounded-[11px] p-1 cw-pressed" aria-label="Preset kalibrasi ruler">
               {[
                 { label: "Ruler 13 cm", mm: 130 },
                 { label: "Ruler 10 cm", mm: 100 },
@@ -456,13 +448,6 @@ export default function CalibrationWizard({
                   {preset.label}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={selectBallPreset}
-                className="min-h-8 rounded-[9px] px-1 text-[8px] font-black text-blue-600 cw-btn"
-              >
-                Ball 25 mm
-              </button>
             </div>
 
             <div
@@ -799,7 +784,7 @@ export default function CalibrationWizard({
                   1 · Diameter referensi
                 </p>
                 <p className="mt-0.5 text-[9px] font-bold leading-snug text-slate-500">
-                  Isi diameter head/ball implant yang diketahui. Angka ini dipakai langsung untuk kalibrasi.
+                  Isi diameter fisik head/ball yang diketahui, lalu sesuaikan lingkaran pada X-ray.
                 </p>
               </div>
 
@@ -816,6 +801,26 @@ export default function CalibrationWizard({
                 />
                 <span className="shrink-0 text-[12px] font-black text-slate-500">mm</span>
               </div>
+
+              <label className="mt-2 grid grid-cols-[minmax(0,1fr)_96px] items-center gap-2 rounded-[10px] border border-cyan-200/70 px-2.5 py-1.5 cw-flat">
+                <span className="min-w-0">
+                  <span className="block text-[9px] font-black text-slate-700">Faktor pembesaran</span>
+                  <span className="block text-[8px] leading-snug text-slate-500">100% = tanpa koreksi</span>
+                </span>
+                <span className="flex h-8 items-center rounded-[8px] px-2 cw-input">
+                  <input
+                    type="number"
+                    min="50"
+                    max="200"
+                    step="0.5"
+                    value={magnificationFactor}
+                    onChange={(event) => onMagnificationFactorChange?.(event.target.value)}
+                    className="w-full min-w-0 bg-transparent text-right text-[11px] font-black text-slate-800 outline-none"
+                    aria-label="Faktor pembesaran radiografi dalam persen"
+                  />
+                  <span className="ml-1 text-[9px] font-bold text-slate-500">%</span>
+                </span>
+              </label>
 
               <div className="mt-2 flex flex-wrap gap-1">
                 {FEMORAL_HEAD_QUICK_SIZES.map((size) => (
@@ -935,17 +940,6 @@ export default function CalibrationWizard({
                 Isi diameter referensi head terlebih dulu.
               </div>
             )}
-
-            <div className="hidden items-center gap-1.5 rounded-[12px] border border-white/60 px-3 py-2 cw-flat">
-              <span className="shrink-0 text-[8px] font-black uppercase tracking-wider text-slate-400">
-                Magnifikasi
-              </span>
-              <input type="number" min="100" max="200" step="0.5" value={magnificationFactor}
-                onChange={(e) => onMagnificationFactorChange?.(e.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-right text-sm font-black text-slate-700 outline-none"
-                placeholder="115" />
-              <span className="shrink-0 text-[11px] font-black text-slate-500">%</span>
-            </div>
 
             {/* Draw + Apply — combined */}
             <div className="rounded-[18px] border border-white/60 cw-flat overflow-hidden">
