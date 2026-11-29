@@ -908,7 +908,7 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
         layout
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
-        className={`hidden min-h-[64px] grid-cols-[30px_54px_minmax(96px,1.2fr)_minmax(84px,.9fr)_minmax(90px,1fr)_76px_82px_84px] items-center gap-1.5 rounded-lg border px-1.5 transition xl:grid ${
+        className={`hidden min-h-[64px] grid-cols-[30px_54px_minmax(96px,1.2fr)_minmax(84px,.9fr)_minmax(90px,1fr)_76px_82px_84px] items-center gap-1.5 rounded-lg border px-1.5 transition 2xl:grid ${
           selected
             ? "border-violet-500 bg-violet-500/10"
             : "border-slate-700/80 bg-[#111d2d] hover:border-slate-600 hover:bg-[#142236]"
@@ -936,7 +936,7 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, x: -20 }}
-        className={`group relative overflow-hidden rounded-lg border transition-all xl:hidden ${
+        className={`group relative overflow-hidden rounded-lg border transition-all 2xl:hidden ${
           selected
             ? "border-cyan-400 bg-cyan-500/10 ring-1 ring-cyan-400/30"
             : c.actualImplantLabel || c.actualSizeNum != null
@@ -2695,29 +2695,29 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
             exit={{ y: 40, scale: 0.96, opacity: 0 }}
             transition={{ type: "spring", damping: 26, stiffness: 300 }}
           >
-            <aside className="hidden w-[220px] shrink-0 flex-col border-r border-slate-800 bg-[#07111e] lg:flex">
-              <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-5">
+            <aside className="hidden w-16 shrink-0 flex-col border-r border-slate-800 bg-[#07111e] lg:flex 2xl:w-[200px]">
+              <div className="flex items-center justify-center gap-3 border-b border-slate-800 px-2 py-3 2xl:justify-start 2xl:px-5 2xl:py-5">
                 <span className="grid h-10 w-10 place-items-center rounded-xl bg-violet-600 text-lg font-black">Z</span>
-                <div><strong className="block text-base text-white">ZakZav</strong><small className="text-[9px] text-slate-500">Plan. Measure. Compare.</small></div>
+                <div className="hidden 2xl:block"><strong className="block text-base text-white">ZakZav</strong><small className="text-[9px] text-slate-500">Plan. Measure. Compare.</small></div>
               </div>
-              <nav className="flex flex-1 flex-col gap-1 p-3" aria-label="Navigasi kasus">
-                <button type="button" onClick={onClose} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white"><Home size={17} />Dashboard</button>
-                <button type="button" className="flex min-h-11 items-center gap-3 rounded-lg bg-violet-600/25 px-3 text-left text-xs font-black text-violet-200 ring-1 ring-violet-500/30"><FolderOpen size={17} />Kasus Pasien<span className="ml-auto rounded-full border border-violet-400/50 px-2 py-0.5 text-[9px]">{cases.length}</span></button>
-                <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.("templates")} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"><LayoutTemplate size={17} />Template</button>
-                <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.("measurements")} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"><Activity size={17} />Pengukuran</button>
-                <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.("implants")} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"><Layers size={17} />Implant Library</button>
-                <button type="button" disabled={cases.length < 2} onClick={openCompareCases} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35"><ClipboardCheck size={17} />Compare</button>
-                <button type="button" disabled={!selectedCase && !cases[0]} onClick={() => setFullReportCase(selectedCase || cases[0])} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35"><FileText size={17} />Laporan</button>
-                <button type="button" onClick={() => setBackupDialogOpen(true)} className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white"><Settings size={17} />Backup Data</button>
+              <nav className="flex flex-1 flex-col gap-1 p-2 2xl:p-3" aria-label="Navigasi kasus">
+                <button type="button" aria-label="Dashboard" title="Dashboard" onClick={onClose} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white 2xl:justify-start 2xl:px-3 2xl:text-xs"><Home size={17} />Dashboard</button>
+                <button type="button" aria-label="Kasus Pasien" title="Kasus Pasien" className="flex min-h-11 items-center justify-center gap-3 rounded-lg bg-violet-600/25 px-0 text-[0] font-black text-violet-200 ring-1 ring-violet-500/30 2xl:justify-start 2xl:px-3 2xl:text-xs"><FolderOpen size={17} />Kasus Pasien<span className="ml-auto hidden rounded-full border border-violet-400/50 px-2 py-0.5 text-[9px] 2xl:inline">{cases.length}</span></button>
+                <button type="button" aria-label="Template" title="Template" disabled={!onNavigate} onClick={() => onNavigate?.("templates")} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40 2xl:justify-start 2xl:px-3 2xl:text-xs"><LayoutTemplate size={17} />Template</button>
+                <button type="button" aria-label="Pengukuran" title="Pengukuran" disabled={!onNavigate} onClick={() => onNavigate?.("measurements")} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40 2xl:justify-start 2xl:px-3 2xl:text-xs"><Activity size={17} />Pengukuran</button>
+                <button type="button" aria-label="Implant Library" title="Implant Library" disabled={!onNavigate} onClick={() => onNavigate?.("implants")} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40 2xl:justify-start 2xl:px-3 2xl:text-xs"><Layers size={17} />Implant Library</button>
+                <button type="button" aria-label="Compare" title="Compare" disabled={cases.length < 2} onClick={openCompareCases} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35 2xl:justify-start 2xl:px-3 2xl:text-xs"><ClipboardCheck size={17} />Compare</button>
+                <button type="button" aria-label="Laporan" title="Laporan" disabled={!selectedCase && !cases[0]} onClick={() => setFullReportCase(selectedCase || cases[0])} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35 2xl:justify-start 2xl:px-3 2xl:text-xs"><FileText size={17} />Laporan</button>
+                <button type="button" aria-label="Backup Data" title="Backup Data" onClick={() => setBackupDialogOpen(true)} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white 2xl:justify-start 2xl:px-3 2xl:text-xs"><Settings size={17} />Backup Data</button>
               </nav>
-              <div className="border-t border-slate-800 p-4">
+              <div className="hidden border-t border-slate-800 p-4 2xl:block">
                 <div className="flex items-center gap-2"><UserProfileBadge /><div className="min-w-0"><strong className="block truncate text-[11px] text-slate-200">zakzav</strong><small className="text-[9px] text-slate-500">Clinical workspace</small></div></div>
                 <button type="button" onClick={onClose} className="mt-3 flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-[10px] font-semibold text-slate-500 hover:bg-slate-800 hover:text-slate-200"><LogOut size={15} />Kembali ke workspace</button>
               </div>
             </aside>
             <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* header */}
-            <div className="grid shrink-0 grid-cols-[36px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 border-b border-slate-700/80 bg-[#0b1627] px-3 py-2.5 sm:px-5 xl:grid-cols-[36px_minmax(160px,1fr)_minmax(220px,360px)_auto]">
+            <div className="grid shrink-0 grid-cols-[36px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 border-b border-slate-700/80 bg-[#0b1627] px-3 py-2.5 sm:px-5 2xl:grid-cols-[36px_minmax(160px,1fr)_minmax(220px,360px)_auto]">
               {/* Icon */}
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600">
                 <FolderOpen className="h-4 w-4 text-white" aria-hidden="true" />
@@ -2748,14 +2748,14 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 </div>
               </div>
 
-              <div className="relative hidden min-w-0 w-full xl:block">
+              <div className="relative hidden min-w-0 w-full 2xl:block">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari pasien, prosedur, atau tanggal..." className="h-11 w-full rounded-lg border border-slate-700 bg-[#07111e] pl-10 pr-12 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-violet-500" />
                 <kbd className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-slate-800 px-2 py-1 text-[9px] text-slate-400">⌘ K</kbd>
               </div>
 
               {/* Action group */}
-              <div className="col-span-2 flex min-w-0 items-center justify-end gap-1 sm:gap-1.5 xl:col-span-1">
+              <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-1.5 2xl:col-span-1">
                 {hasCloud && pendingCloudCases.length > 0 && (
                   <button
                     type="button"
@@ -2861,7 +2861,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <div className="space-y-4 px-3 py-4 sm:px-5 sm:py-5 xl:pr-[270px]">
+              <div className="space-y-4 px-3 py-4 sm:px-5 sm:py-5 2xl:pr-[250px]">
 
                 {/* Cloud error */}
                 <AnimatePresence>
@@ -2943,7 +2943,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 </AnimatePresence>
 
                 {/* Search */}
-                <div className="relative xl:hidden">
+              <div className="relative 2xl:hidden">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   <input
                     type="text"
@@ -3095,7 +3095,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                       </>
                     ) : (
                       <>
-                        <div className="hidden grid-cols-[30px_54px_minmax(96px,1.2fr)_minmax(84px,.9fr)_minmax(90px,1fr)_76px_82px_84px] gap-1.5 px-1.5 text-[8px] font-black uppercase tracking-wider text-slate-500 xl:grid">
+                        <div className="hidden grid-cols-[30px_54px_minmax(96px,1.2fr)_minmax(84px,.9fr)_minmax(90px,1fr)_76px_82px_84px] gap-1.5 px-1.5 text-[8px] font-black uppercase tracking-wider text-slate-500 2xl:grid">
                           <span aria-hidden="true" /><span>Foto</span><span>Pasien</span><span>Prosedur</span><span>Implant / Ukuran</span><span>Status</span><span>Tanggal</span><span>Aksi</span>
                         </div>
                         <AnimatePresence>
@@ -3138,7 +3138,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
               </div>
             </div>
 
-            <aside className="absolute right-4 top-[112px] bottom-[58px] hidden w-[238px] overflow-y-auto rounded-lg border border-slate-700 bg-[#0b1727] p-4 shadow-xl xl:block">
+            <aside className="absolute right-4 top-[112px] bottom-[58px] hidden w-[220px] overflow-y-auto rounded-lg border border-slate-700 bg-[#0b1727] p-3 shadow-xl 2xl:block">
               <div className="mb-5 flex items-center justify-between"><strong className="text-sm text-slate-100">Filter Kasus</strong><button type="button" onClick={() => { setFilterStatus("all"); setFilterProc("all"); }} className="text-[9px] text-slate-400 hover:text-white">Reset</button></div>
               <div className="space-y-2"><strong className="text-[11px] text-slate-300">Prosedur</strong>
                 <button type="button" onClick={() => setFilterProc("all")} className={`flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-[10px] ${filterProc === "all" ? "bg-violet-600/20 text-violet-200" : "text-slate-400"}`}><span className={`grid h-4 w-4 place-items-center rounded border ${filterProc === "all" ? "border-violet-500 bg-violet-600" : "border-slate-600"}`}>{filterProc === "all" ? "✓" : ""}</span>Semua Prosedur</button>
