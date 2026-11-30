@@ -1114,6 +1114,121 @@ function ProblemListItem({
   );
 }
 
+function ProblemDetails({ problem }: { problem: Problem }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 16 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: -16 }}
+      transition={{ duration: 0.28 }}
+      className="rounded-3xl border border-white/60 bg-white/70 backdrop-blur-sm shadow-[4px_4px_24px_rgba(148,163,184,0.15),-4px_-4px_24px_rgba(255,255,255,0.9)] overflow-hidden"
+    >
+      {/* Card header */}
+      <div
+        className="px-5 pt-5 pb-3 flex items-start gap-3"
+        style={{ borderBottom: `2px solid ${problem.lightColor}` }}
+      >
+        <div
+          className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+          style={{ backgroundColor: problem.lightColor }}
+        >
+          <div className="w-4 h-4 rounded-full" style={{ backgroundColor: problem.color }} />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: problem.color }}>
+              Komplikasi TKR
+            </p>
+            <span
+              className="text-[8px] font-black rounded-lg px-1.5 py-0.5 text-white"
+              style={{ backgroundColor: SEVERITY_COLOR[problem.severity] }}
+            >
+              {SEVERITY_LABEL[problem.severity]}
+            </span>
+            <span className="text-[8px] font-bold text-slate-400 rounded-lg border border-slate-200 px-1.5 py-0.5">
+              {PHASE_LABEL[problem.phase]}
+            </span>
+          </div>
+          <h2 className="text-lg font-black text-slate-800 leading-tight">{problem.title}</h2>
+          <p className="text-[11px] text-slate-500 font-semibold">{problem.subtitle}</p>
+        </div>
+        <div className="text-right shrink-0">
+          <p className="text-[8px] text-slate-400 font-bold">Insidensi</p>
+          <p className="text-sm font-black" style={{ color: problem.color }}>{problem.incidence}</p>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="p-5">
+        <div className="flex flex-col sm:flex-row gap-4">
+
+          {/* Illustration */}
+          <div
+            className="sm:w-48 shrink-0 rounded-2xl p-3"
+            style={{ backgroundColor: problem.lightColor + "55" }}
+          >
+            <AnimatePresence mode="wait">
+              <motion.div key={problem.id}
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                transition={{ duration: 0.25 }}
+              >
+                <ProblemIllustration id={problem.id} />
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Info */}
+          <div className="flex-1 min-w-0 space-y-3">
+            {/* Description */}
+            <p className="text-[12px] text-slate-600 leading-relaxed">{problem.description}</p>
+
+            {/* Causes */}
+            <div>
+              <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1.5">
+                Penyebab Umum
+              </p>
+              <div className="space-y-1">
+                {problem.causes.map((c, i) => (
+                  <motion.div key={i}
+                    initial={{ opacity: 0, x: 8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: i * 0.06 }}
+                    className="flex items-start gap-2"
+                  >
+                    <div className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
+                      style={{ backgroundColor: problem.color }} />
+                    <p className="text-[11px] text-slate-600">{c}</p>
+                  </motion.div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Solutions */}
+        <div className="mt-4">
+          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-2">
+            Pilihan Penyelesaian
+          </p>
+          <div className="space-y-2">
+            {problem.solutions.map((sol, i) => (
+              <SolutionCard key={i} sol={sol} index={i} color={problem.color} />
+            ))}
+          </div>
+        </div>
+
+        {/* References */}
+        <div
+          className="mt-4 rounded-2xl border px-4 py-3"
+          style={{ borderColor: problem.color + "33", backgroundColor: problem.lightColor + "44" }}
+        >
+          <ReferencesSection refs={problem.references} color={problem.color} />
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
 // ─── Filter bar ───────────────────────────────────────────────────────────────
 
 type FilterSeverity = "all" | Severity;
@@ -1132,10 +1247,7 @@ export default function TkrProblemsGuide({ embedded = false }: { embedded?: bool
       (filterPhase === "all" || p.phase === filterPhase || p.phase === "any")
   );
 
-  const problem = PROBLEMS.find((p) => p.id === selected) ?? PROBLEMS[0];
-
-  // if selected is filtered out, reset
-  const selectedVisible = filtered.some((p) => p.id === selected);
+  const problem = filtered.find((p) => p.id === selected) ?? filtered[0];
 
   return (
     <div className={`${embedded ? "min-h-0" : "min-h-screen"} bg-gradient-to-br from-slate-100 via-white to-slate-50 p-3 sm:p-5 lg:p-6`}>
@@ -1200,7 +1312,7 @@ export default function TkrProblemsGuide({ embedded = false }: { embedded?: bool
               <ProblemListItem
                 key={p.id}
                 problem={p}
-                active={p.id === selected && selectedVisible}
+                active={p.id === problem?.id}
                 onClick={() => setSelected(p.id)}
               />
             ))}
@@ -1209,117 +1321,7 @@ export default function TkrProblemsGuide({ embedded = false }: { embedded?: bool
           {/* Right: detail panel */}
           <div className="flex-1 min-w-0">
             <AnimatePresence mode="wait">
-              <motion.div
-                key={problem.id}
-                initial={{ opacity: 0, x: 16 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -16 }}
-                transition={{ duration: 0.28 }}
-                className="rounded-3xl border border-white/60 bg-white/70 backdrop-blur-sm shadow-[4px_4px_24px_rgba(148,163,184,0.15),-4px_-4px_24px_rgba(255,255,255,0.9)] overflow-hidden"
-              >
-                {/* Card header */}
-                <div
-                  className="px-5 pt-5 pb-3 flex items-start gap-3"
-                  style={{ borderBottom: `2px solid ${problem.lightColor}` }}
-                >
-                  <div
-                    className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: problem.lightColor }}
-                  >
-                    <div className="w-4 h-4 rounded-full" style={{ backgroundColor: problem.color }} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: problem.color }}>
-                        Komplikasi TKR
-                      </p>
-                      <span
-                        className="text-[8px] font-black rounded-lg px-1.5 py-0.5 text-white"
-                        style={{ backgroundColor: SEVERITY_COLOR[problem.severity] }}
-                      >
-                        {SEVERITY_LABEL[problem.severity]}
-                      </span>
-                      <span className="text-[8px] font-bold text-slate-400 rounded-lg border border-slate-200 px-1.5 py-0.5">
-                        {PHASE_LABEL[problem.phase]}
-                      </span>
-                    </div>
-                    <h2 className="text-lg font-black text-slate-800 leading-tight">{problem.title}</h2>
-                    <p className="text-[11px] text-slate-500 font-semibold">{problem.subtitle}</p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-[8px] text-slate-400 font-bold">Insidensi</p>
-                    <p className="text-sm font-black" style={{ color: problem.color }}>{problem.incidence}</p>
-                  </div>
-                </div>
-
-                {/* Body */}
-                <div className="p-5">
-                  <div className="flex flex-col sm:flex-row gap-4">
-
-                    {/* Illustration */}
-                    <div
-                      className="sm:w-48 shrink-0 rounded-2xl p-3"
-                      style={{ backgroundColor: problem.lightColor + "55" }}
-                    >
-                      <AnimatePresence mode="wait">
-                        <motion.div key={problem.id}
-                          initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                          transition={{ duration: 0.25 }}
-                        >
-                          <ProblemIllustration id={problem.id} />
-                        </motion.div>
-                      </AnimatePresence>
-                    </div>
-
-                    {/* Info */}
-                    <div className="flex-1 min-w-0 space-y-3">
-                      {/* Description */}
-                      <p className="text-[12px] text-slate-600 leading-relaxed">{problem.description}</p>
-
-                      {/* Causes */}
-                      <div>
-                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1.5">
-                          Penyebab Umum
-                        </p>
-                        <div className="space-y-1">
-                          {problem.causes.map((c, i) => (
-                            <motion.div key={i}
-                              initial={{ opacity: 0, x: 8 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              transition={{ delay: i * 0.06 }}
-                              className="flex items-start gap-2"
-                            >
-                              <div className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
-                                style={{ backgroundColor: problem.color }} />
-                              <p className="text-[11px] text-slate-600">{c}</p>
-                            </motion.div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Solutions */}
-                  <div className="mt-4">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-2">
-                      Pilihan Penyelesaian
-                    </p>
-                    <div className="space-y-2">
-                      {problem.solutions.map((sol, i) => (
-                        <SolutionCard key={i} sol={sol} index={i} color={problem.color} />
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* References */}
-                  <div
-                    className="mt-4 rounded-2xl border px-4 py-3"
-                    style={{ borderColor: problem.color + "33", backgroundColor: problem.lightColor + "44" }}
-                  >
-                    <ReferencesSection refs={problem.references} color={problem.color} />
-                  </div>
-                </div>
-              </motion.div>
+              {problem && <ProblemDetails key={problem.id} problem={problem} />}
             </AnimatePresence>
           </div>
 

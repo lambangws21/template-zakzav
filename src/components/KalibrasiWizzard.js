@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import femoralHeadCalibrationPresets from "../data/femoralHeadCalibrationPresets.json";
+import styles from "./CalibrationWizard.module.css";
 
 const SPRING = { type: "spring", damping: 26, stiffness: 320, mass: 0.9 };
 const REVEAL = {
@@ -64,6 +65,7 @@ export default function CalibrationWizard({
   open = false,
   onClose,
   isMobile = false,
+  planningLayout = false,
   calibrationMode = "line",
   onCalibrationModeChange,
   calibrationReferenceLine = null,
@@ -236,6 +238,8 @@ export default function CalibrationWizard({
     onSourceZoomPercentChange?.("100");
     onCreatePresetLine?.(mm);
   };
+  const keepConfirmationVisible = planningLayout && !isCompactCanvasEdit;
+
   const applyAndContinue = () => {
     const ok = onSave?.();
     if (ok) onStartTemplating?.();
@@ -315,19 +319,22 @@ export default function CalibrationWizard({
         dragMomentum={false}
         dragElastic={0.04}
         dragConstraints={dragBoundsRef}
-        className={
+        className={`fixed left-1/2 top-1/2 z-[95] touch-pan-y overscroll-contain overflow-y-auto text-slate-800 cw-card font-sans ${
           isCompactCanvasEdit
-            ? "fixed left-1/2 top-1/2 z-[95] max-h-[min(76dvh,620px)] w-[min(390px,calc(100vw-24px))] overflow-y-auto rounded-[16px] p-2 text-slate-800 cw-card font-sans"
-          : isMobile
-            ? "fixed left-1/2 top-1/2 z-[95] max-h-[min(76dvh,620px)] w-[min(360px,calc(100vw-24px))] touch-pan-y overscroll-contain overflow-y-auto rounded-[14px] p-2 text-slate-800 cw-card font-sans"
-            : "fixed left-1/2 top-1/2 z-[95] max-h-[min(76vh,640px)] w-[min(380px,calc(100vw-32px))] touch-pan-y overscroll-contain overflow-y-auto rounded-[16px] p-2.5 text-slate-800 cw-card font-sans"
-        }
+            ? "max-h-[min(76dvh,620px)] w-[min(390px,calc(100vw-24px))] rounded-[16px] p-2"
+            : isMobile
+              ? "max-h-[min(76dvh,620px)] w-[min(360px,calc(100vw-24px))] rounded-[14px] p-2"
+              : "max-h-[min(76vh,640px)] w-[min(380px,calc(100vw-32px))] rounded-[16px] p-2.5"
+        } ${keepConfirmationVisible ? styles.planningPanel : ""}`}
+        role="region"
+        aria-label="Panel kalibrasi"
         onPointerDown={(event) => {
+          if (keepConfirmationVisible) return;
           if (event.target.closest?.("button, input, select, textarea, [role='slider']")) return;
           dragControls.start(event);
         }}
         onClick={(e) => e.stopPropagation()}
-        style={{ scrollbarWidth: "none", translate: "-50% -50%" }}
+        style={{ scrollbarWidth: "none", translate: "var(--calibration-translate, -50% -50%)" }}
       >
         {/* Mobile drag handle */}
         <button type="button" aria-label="Geser panel kalibrasi"
@@ -386,9 +393,7 @@ export default function CalibrationWizard({
           </div>
         ) : (
           <>
-
-        {/* Header */}
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className={`mb-3 flex items-center justify-between gap-2 ${keepConfirmationVisible ? styles.panelHeader : ""}`}>
           <div className="flex items-center gap-2">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[14px] text-blue-600 cw-flat">
               <Scaling className="h-4 w-4" />
@@ -407,6 +412,7 @@ export default function CalibrationWizard({
           </button>
         </div>
 
+        <div className={keepConfirmationVisible ? styles.scrollContent : undefined}>
         <div className="mb-2 grid grid-cols-2 gap-1 rounded-[12px] p-1 cw-pressed" role="tablist" aria-label="Metode kalibrasi">
           <button
             type="button"
@@ -1052,11 +1058,16 @@ export default function CalibrationWizard({
           )}
         </div>
 
-        <button type="button" onClick={applyAndContinue} disabled={!canSave}
-          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-[14px] bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 text-[10px] font-black tracking-widest text-white uppercase shadow-md transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45">
-          <Save className="h-4 w-4" />
-          {isLineMode ? "Konfirmasi Kalibrasi" : "Terapkan & Lanjut"}
-        </button>
+        </div>
+        <div className={keepConfirmationVisible ? styles.confirmation : undefined}>
+          <button type="button" onClick={applyAndContinue} disabled={!canSave}
+            className={keepConfirmationVisible
+              ? styles.confirmButton
+              : "mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-[14px] bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 text-[10px] font-black tracking-widest text-white uppercase shadow-md transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"}>
+            <Save className="h-4 w-4" />
+            {keepConfirmationVisible ? "Konfirmasi kalibrasi" : isLineMode ? "Konfirmasi Kalibrasi" : "Terapkan & Lanjut"}
+          </button>
+        </div>
           </>
         )}
       </motion.div>

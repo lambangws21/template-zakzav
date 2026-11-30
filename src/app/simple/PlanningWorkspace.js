@@ -71,7 +71,10 @@ import {
 } from "@/lib/planningWorkspace";
 import { isImplantLibraryItemVisible } from "@/lib/digitalTemplating/implantLibrary";
 import { HIP_LEGEND_ITEMS } from "@/lib/xray/pelvicAnalysis";
+import { isGroupablePlanningKey } from "@/lib/xray/planningGroups";
 import styles from "./PlanningWorkspace.module.css";
+import MobileTkaLandmarkGuide from "./MobileTkaLandmarkGuide";
+import CanvasOverlapPicker from "./CanvasOverlapPicker";
 import { GuideContent } from "@/components/LandmarkGuide";
 import RichTextEditor from "@/components/RichTextEditor";
 
@@ -86,6 +89,36 @@ const KNEE_COMPONENTS = [
     label: "Tibia",
     icon: "/Zakzav_Implant_Icons_512/09_Tibia_TKA_512.png",
   },
+];
+
+const OVERLAP_LABELS = {
+  line: "Garis",
+  angle: "Sudut",
+  circle: "Lingkaran",
+  guide: "Panduan",
+  layer: "Layer",
+  intersection: "Sudut antargaris",
+};
+
+const MOBILE_TOOL_LABELS = {
+  ruler: "Ruler",
+  line: "Garis",
+  angle: "Sudut",
+  interline: "Sudut antargaris",
+  circle: "Lingkaran",
+  cupAssessment: "Penilaian cup",
+  hallux: "Hallux Valgus",
+};
+
+const MOBILE_OBJECT_TOOLS = [
+  ["rotate", "Putar objek"],
+  ["size", "Ubah skala"],
+  ["centerLock", null],
+  ["cut", "Potong bebas / Warp"],
+  ["text", "Tambah teks"],
+  ["shapeSquare", "Persegi"],
+  ["shapeTriangle", "Segitiga"],
+  ["delete", "Hapus pilihan"],
 ];
 
 const MEASUREMENT_MODE_COLORS = {
@@ -315,6 +348,8 @@ export default function PlanningWorkspace({
   imageName,
   hasImage,
   calibrated,
+  calibrationOpen,
+  isPhoneViewport,
   tools,
   actions,
   analysisTools,
@@ -367,6 +402,11 @@ export default function PlanningWorkspace({
   customTargetHkaDeg,
   onCustomTargetHkaDeg,
   selectedLayerId,
+  selectedGroupKeys,
+  overlapChoices,
+  onDismissOverlap,
+  onSelectOverlap,
+  onToggleOverlapGroup,
   selectedMeasurementId,
   onOpenAdvancedUi,
   onToggleDarkMode,
@@ -1411,10 +1451,28 @@ export default function PlanningWorkspace({
             row.sourceId?.startsWith(selectedMeasurementId)),
       ) || null
     : null;
+  const overlapItems = (overlapChoices || []).flatMap((choice) => {
+    const key = `${choice.kind}:${choice.id}`;
+    const type = OVERLAP_LABELS[choice.kind];
+    const item = choice.kind === "layer"
+      ? layers.find((layer) => layer.id === choice.id)
+      : measurements.find((measurement) => measurement.id === key);
+    if (!item || item.sourceHidden) return [];
+    const value = item.value != null ? formatPlanningValue(item.value, item.unit) : null;
+    return [{
+      ...choice,
+      key,
+      groupable: isGroupablePlanningKey(key),
+      name: item.name || type,
+      detail: value ? `${type} · ${value}` : type,
+    }];
+  });
+  const overlapOpen = overlapItems.length > 1;
   const hasSelection = Boolean(selectedLayer || activeMeasurementRow);
   const showWorkspaceSheet = Boolean(
     sheet &&
       !focus &&
+      !(overlapOpen && sheet === "selection") &&
       (isCompactLayout
         ? sheet !== "selection" || hasSelection
         : sheet === "tools" || sheet === "more"),
@@ -1434,7 +1492,12 @@ export default function PlanningWorkspace({
     setSheet((current) => current === "selection" ? null : current);
     setFocus(false);
     setLogOpen(!selectedLayer);
-    setMetricEditor(selectedLayer ? null : activeMeasurementRow?.key ?? null);
+    // Select on the canvas without opening a blocking editor; the log still offers Edit.
+    setMetricEditor(
+      selectedLayer || isGroupablePlanningKey(activeMeasurementRow?.sourceId)
+        ? null
+        : activeMeasurementRow?.key ?? null,
+    );
   }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, isCompactLayout, hasSelection, selectedLayer?.id]);
   const canProceed = hasImage && calibrated && Boolean(session.side);
   const completedSteps = getCompletedPlanningSteps(session, canProceed);
@@ -1644,6 +1707,40 @@ export default function PlanningWorkspace({
     return () => window.removeEventListener("keydown", handler);
   }, [sheet]);
 
+  const toggleGroupSelection = (key) => {
+    setGroupSelection((current) => current.includes(key)
+      ? current.filter((item) => item !== key)
+      : [...current, key]);
+  };
+
+  const openGrouping = () => {
+    onDismissOverlap();
+    setGroupSelection(selectedGroupKeys);
+    setGroupEditorOpen(true);
+    setSheet(null);
+    setMoreOpen(false);
+  };
+
+  useEffect(() => {
+    if (!enabled || !hasImage || !actions.groupObjects) return;
+    const handler = (event) => {
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) ||
+          event.altKey || event.shiftKey || event.key.toLowerCase() !== "g") return;
+      if (event.target.closest?.("textarea, select, [contenteditable], input:not([type=checkbox])") ||
+          event.target.closest?.("dialog[open]")) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      const keys = groupEditorOpen ? groupSelection : selectedGroupKeys;
+      if (keys.length < 2) {
+        if (!groupEditorOpen) openGrouping();
+        return;
+      }
+      if (actions.groupObjects({ objectKeys: keys })) setGroupEditorOpen(false);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [actions.groupObjects, enabled, hasImage, groupEditorOpen, groupSelection, selectedGroupKeys]);
+
   if (!enabled) return children;
 
   const activate = (action) => {
@@ -1705,6 +1802,10 @@ export default function PlanningWorkspace({
     setGuideMinimized(false);
     setGuideVisualOpen(Boolean(item.guideView));
     setGuideStepIndex(item.liveProgress?.current || 0);
+  };
+  const dismissAnalysisGuide = () => {
+    setDismissedGuideId(guideItem.id);
+    setGuideItemId(null);
   };
   const resumeAnalysisGuide = () => {
     if (!resumeGuideItem) return;
@@ -2853,9 +2954,6 @@ export default function PlanningWorkspace({
     </>
   );
 
-  const fileTools = tools.filter((item) =>
-    ["cloud", "local", "snapshot", "report"].includes(item.id),
-  );
   const toolById = (id) => tools.find((item) => item.id === id);
   const calibrationRequiredToolIds = new Set([
     "ruler",
@@ -2873,33 +2971,23 @@ export default function PlanningWorkspace({
     if (calibrationRequiredToolIds.has(id)) runCalibrated(item.action);
     else activate(item.action);
   };
-  const toolButtons = tools
-    .filter((item) => !fileTools.includes(item))
-    .map((item) => (
-      <Action
-        key={item.id}
-        icon={item.icon}
-        title={item.label}
-        aria-label={item.label}
-        active={item.active}
-        disabled={item.disabled}
-        onClick={() => runTool(item.id)}
-      >
-        <span>{item.label}</span>
-      </Action>
-    ));
+  const measurementToolActive =
+    tools.some((item) => Object.hasOwn(MOBILE_TOOL_LABELS, item.id) && item.active) ||
+    analysisTools.some((item) => item.active);
   const openWorkflow = (step = session.step) => {
     changeStep(step);
     setSheet("workflow");
     setMoreOpen(false);
   };
   const openTools = () => {
+    onDismissOverlap();
     setFocus(false);
     setExpanded(false);
-    setSheet("tools");
+    setSheet((current) => current === "tools" ? null : "tools");
     setMoreOpen(false);
   };
   const openPlanningLog = () => {
+    onDismissOverlap();
     setFocus(false);
     setExpanded(false);
     if (window.matchMedia("(max-width: 1199px)").matches) {
@@ -2911,10 +2999,11 @@ export default function PlanningWorkspace({
     setMoreOpen(false);
   };
   const openMoreSheet = () => {
+    onDismissOverlap();
     setFocus(false);
     setExpanded(false);
     setMoreOpen(false);
-    setSheet("more");
+    setSheet((current) => current === "more" ? null : "more");
   };
   const startImplantBrowser = () => {
     if (!hasImage || !calibrated) {
@@ -2954,6 +3043,28 @@ export default function PlanningWorkspace({
 
   const moreMenu = (
     <div className={styles.moreMenu}>
+      {isCompactLayout && (
+        <section className={styles.mobileObjectTools}>
+          <strong>Edit objek</strong>
+          {MOBILE_OBJECT_TOOLS.map(([id, label]) => {
+            const item = toolById(id);
+            if (!item) return null;
+            const Icon = item.icon;
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={item.disabled}
+                aria-pressed={item.active}
+                onClick={() => runTool(id)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {label || item.label}
+              </button>
+            );
+          })}
+        </section>
+      )}
       <section>
         <strong>Tampilan</strong>
         <button type="button" onClick={() => activate(actions.compare)}>
@@ -2979,6 +3090,10 @@ export default function PlanningWorkspace({
           <Ruler size={16} />
           Kalibrasi
         </button>
+        <button type="button" disabled={!hasImage || !calibrated} onClick={startImplantBrowser}>
+          <Plus size={16} />
+          Pilih Implant
+        </button>
         <button
           type="button"
           onClick={() => runCalibrated(() => openWorkflow(1))}
@@ -3003,22 +3118,17 @@ export default function PlanningWorkspace({
         <button
           type="button"
           disabled={!hasImage || !actions.groupObjects}
-          onClick={() => {
-            setGroupSelection(
-              selectedLayer ? [`layer:${selectedLayer.id}`] : [],
-            );
-            setGroupEditorOpen(true);
-            setSheet(null);
-            setMoreOpen(false);
-          }}
+          onClick={openGrouping}
         >
           <Link2 size={16} />
           Kelompokkan Objek
         </button>
-        <button type="button" onClick={() => runCalibrated(actions.freeCut)}>
-          <SlidersHorizontal size={16} />
-          Potong Bebas / Warp
-        </button>
+        {!isCompactLayout && (
+          <button type="button" onClick={() => runCalibrated(actions.freeCut)}>
+            <SlidersHorizontal size={16} />
+            Potong Bebas / Warp
+          </button>
+        )}
       </section>
       <section>
         <strong>File</strong>
@@ -3611,10 +3721,34 @@ export default function PlanningWorkspace({
         <div className={styles.canvas}>
           {procedure === "tka" && (canProceed || !hasImage) && <div className={styles.canvasImageMode}>{tkaModeSelector}</div>}
           {children}
+          {overlapOpen && (
+            <CanvasOverlapPicker
+              items={overlapItems}
+              selectedKeys={selectedGroupKeys}
+              onSelect={(item) => {
+                onSelectOverlap(item);
+                setSheet(item.kind === "intersection" ? null : "selection");
+              }}
+              onToggle={onToggleOverlapGroup}
+              onGroup={openGrouping}
+              onDismiss={onDismissOverlap}
+            />
+          )}
+          {!overlapOpen && selectedGroupKeys.length > 1 && (
+            <Action
+              icon={Link2}
+              className={styles.canvasGroupButton}
+              aria-keyshortcuts="Control+G Meta+G"
+              onClick={openGrouping}
+            >
+              Grup · {selectedGroupKeys.length} objek
+            </Action>
+          )}
           {procedure !== "tka" && procedure !== "hip" && analysisResultList}
           {(procedure === "tka" || procedure === "foot" || procedure === "hip") &&
             hasImage &&
-            !canProceed && (
+            !canProceed &&
+            !(calibrationOpen && session.side) && (
             <aside
               className={styles.planningStartCard}
               aria-label={
@@ -3670,6 +3804,7 @@ export default function PlanningWorkspace({
               </ol>
               <div
                 className={styles.startSideButtons}
+                role="group"
                 aria-label={
                   procedure === "foot"
                     ? "Pilih sisi kaki"
@@ -3681,6 +3816,7 @@ export default function PlanningWorkspace({
                 <button
                   type="button"
                   data-active={session.side === "left"}
+                  aria-pressed={session.side === "left"}
                   onClick={() => selectBodySide("left")}
                 >
                   L · Left
@@ -3688,19 +3824,21 @@ export default function PlanningWorkspace({
                 <button
                   type="button"
                   data-active={session.side === "right"}
+                  aria-pressed={session.side === "right"}
                   onClick={() => selectBodySide("right")}
                 >
                   R · Right
                 </button>
               </div>
-              <Action
-                icon={Ruler}
-                className={styles.startPrimaryAction}
-                disabled={!session.side}
-                onClick={() => activate(actions.calibrate)}
-              >
-                {session.side ? "Kalibrasi & lanjut" : "Pilih sisi dahulu"}
-              </Action>
+              {session.side && !calibrated && (
+                <Action
+                  icon={Ruler}
+                  className={styles.startPrimaryAction}
+                  onClick={() => activate(actions.calibrate)}
+                >
+                  Buka kalibrasi
+                </Action>
+              )}
               <small className={styles.startHint}>
                 {procedure === "foot"
                   ? "Setelah kalibrasi, wizard 12 titik Hallux terbuka pada langkah analisis."
@@ -3996,7 +4134,18 @@ export default function PlanningWorkspace({
               Kembali ke wizard
             </Action>
           )}
-          {guideItem && (
+          {guideItem && procedure === "tka" && isSplitGuide && isPhoneViewport ? (
+            <MobileTkaLandmarkGuide
+              key={guideItem.id}
+              guide={guideItem}
+              side={session.side}
+              canProceed={canProceed}
+              onStart={() =>
+                canProceed ? startAnalysisTool(guideItem) : revealWorkflow()
+              }
+              onClose={dismissAnalysisGuide}
+            />
+          ) : guideItem && (
             <>
             {isSplitGuide && !guideMinimized && guideVisualOpen && (
               <aside
@@ -4062,10 +4211,7 @@ export default function PlanningWorkspace({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setDismissedGuideId(guideItem.id);
-                      setGuideItemId(null);
-                    }}
+                    onClick={dismissAnalysisGuide}
                     data-planning-close=""
                     aria-label="Tutup petunjuk"
                   >
@@ -4421,11 +4567,12 @@ export default function PlanningWorkspace({
           )}
         </aside>}
       </div>
-      <div
+      <nav
         className={styles.mobileNav}
+        aria-label="Alat kanvas ponsel"
         hidden={Boolean(implantBrowserOpen || exportOpen)}
       >
-        {quickTools.slice(0, 2).map(({ id, label, icon: Icon }) => {
+        {quickTools.slice(0, 2).map(({ id, icon: Icon }) => {
           const item = toolById(id);
           return (
             <Action
@@ -4433,36 +4580,44 @@ export default function PlanningWorkspace({
               icon={Icon}
               disabled={!item || item.disabled}
               active={Boolean(item?.active)}
+              aria-pressed={Boolean(item?.active)}
               onClick={() => runTool(id)}
             >
-              {label}
+              {id === "move" ? "Pilih" : "Geser"}
             </Action>
           );
         })}
         <Action
           icon={Ruler}
           disabled={!hasImage}
-          active={sheet === "tools"}
+          active={measurementToolActive}
+          aria-expanded={sheet === "tools"}
+          aria-description={measurementToolActive ? "Alat ukur aktif" : undefined}
+          aria-controls={sheet === "tools" ? "planning-actions-sheet" : undefined}
           onClick={openTools}
         >
-          Measure
+          Ukur
         </Action>
         <Action
           icon={ClipboardList}
           disabled={!hasImage}
-          active={sheet === "log"}
-          onClick={openPlanningLog}
+          aria-expanded={sheet === "log"}
+          aria-controls={sheet === "log" ? "planning-actions-sheet" : undefined}
+          onClick={() =>
+            sheet === "log" ? setSheet(null) : openPlanningLog()
+          }
         >
           Log
         </Action>
         <Action
           icon={MoreHorizontal}
-          active={sheet === "more"}
+          aria-expanded={sheet === "more"}
+          aria-controls={sheet === "more" ? "planning-actions-sheet" : undefined}
           onClick={openMoreSheet}
         >
-          More
+          Lainnya
         </Action>
-      </div>
+      </nav>
       <div className={styles.status}>
         <span>{status}</span>
         <span>
@@ -4472,6 +4627,7 @@ export default function PlanningWorkspace({
       {showWorkspaceSheet && (
         <div
           className={styles.sheet}
+          id="planning-actions-sheet"
           ref={sheetRef}
           tabIndex={-1}
           role="dialog"
@@ -4479,8 +4635,10 @@ export default function PlanningWorkspace({
             sheet === "selection"
               ? "Objek terpilih"
               : sheet === "tools"
-                ? "Menu Measurement"
-                : `Planning ${sheet}`
+                ? "Alat ukur"
+                : sheet === "more"
+                  ? "Lainnya"
+                  : `Planning ${sheet}`
           }
           data-expanded={expanded}
           data-section={sheet}
@@ -4545,7 +4703,9 @@ export default function PlanningWorkspace({
                   <strong>{selectedLayer?.name || activeMeasurementRow?.name || activeMeasurementRow?.key}</strong>
                 </span>
               ) : sheet === "tools" ? (
-                <strong className={styles.logSheetTitle}>Measurement</strong>
+                <strong className={styles.logSheetTitle}>Alat ukur</strong>
+              ) : sheet === "more" ? (
+                <strong className={styles.logSheetTitle}>Lainnya</strong>
               ) : <span />}
             </button>
             {sheet === "log" && <>
@@ -4595,99 +4755,81 @@ export default function PlanningWorkspace({
               moreMenu
             ) : (
               <>
-                <h2>Measurement</h2>
+                <h2>Pengukuran</h2>
                 <div className={styles.buttonGrid}>
                   {tools
                     .filter((item) =>
-                      [
-                        "ruler",
-                        "line",
-                        "centerLock",
-                        "angle",
-                        "interline",
-                        "circle",
-                        "cupAssessment",
-                      ].includes(item.id),
+                      Object.hasOwn(MOBILE_TOOL_LABELS, item.id) ||
+                      (!isCompactLayout && item.id === "centerLock"),
                     )
                     .map((item) => (
                       <Action
                         key={item.id}
                         icon={item.icon}
                         active={item.active}
+                        aria-pressed={item.active}
                         disabled={item.disabled}
                         onClick={() => runTool(item.id)}
                       >
-                        {item.label}
+                        {MOBILE_TOOL_LABELS[item.id] || item.label}
                       </Action>
                     ))}
                 </div>
-                <h2>Object Tools</h2>
-                <div className={styles.buttonGrid}>
-                  {tools
-                    .filter((item) =>
-                      [
-                        "move",
-                        "pan",
-                        "rotate",
-                        "size",
-                        "cut",
-                        "text",
-                        "flip",
-                        "delete",
-                      ].includes(item.id),
-                    )
-                    .map((item) => (
-                      <Action
-                        key={item.id}
-                        icon={item.icon}
-                        active={item.active}
-                        disabled={item.disabled}
-                        onClick={() => runTool(item.id)}
-                      >
-                        {item.label}
-                      </Action>
-                    ))}
-                </div>
-                <h2>Shapes</h2>
-                <div className={styles.buttonGrid}>
-                  {tools
-                    .filter((item) =>
-                      ["shapeSquare", "shapeTriangle"].includes(item.id),
-                    )
-                    .map((item) => (
-                      <Action
-                        key={item.id}
-                        icon={item.icon}
-                        active={item.active}
-                        disabled={item.disabled}
-                        onClick={() => runTool(item.id)}
-                      >
-                        {item.label}
-                      </Action>
-                    ))}
-                </div>
-                <h2>Foot Planning</h2>
-                <div className={styles.buttonGrid}>
-                  {tools
-                    .filter((item) => item.id === "hallux")
-                    .map((item) => (
-                      <Action
-                        key={item.id}
-                        icon={item.icon}
-                        active={item.active}
-                        disabled={item.disabled}
-                        onClick={() => runTool(item.id)}
-                      >
-                        {item.label}
-                      </Action>
-                    ))}
-                </div>
+                {!isCompactLayout && (
+                  <>
+                    <h2>Object Tools</h2>
+                    <div className={styles.buttonGrid}>
+                      {tools
+                        .filter((item) =>
+                          [
+                            "move",
+                            "pan",
+                            "rotate",
+                            "size",
+                            "cut",
+                            "text",
+                            "flip",
+                            "delete",
+                          ].includes(item.id),
+                        )
+                        .map((item) => (
+                          <Action
+                            key={item.id}
+                            icon={item.icon}
+                            active={item.active}
+                            disabled={item.disabled}
+                            onClick={() => runTool(item.id)}
+                          >
+                            {item.label}
+                          </Action>
+                        ))}
+                    </div>
+                    <h2>Shapes</h2>
+                    <div className={styles.buttonGrid}>
+                      {tools
+                        .filter((item) =>
+                          ["shapeSquare", "shapeTriangle"].includes(item.id),
+                        )
+                        .map((item) => (
+                          <Action
+                            key={item.id}
+                            icon={item.icon}
+                            active={item.active}
+                            disabled={item.disabled}
+                            onClick={() => runTool(item.id)}
+                          >
+                            {item.label}
+                          </Action>
+                        ))}
+                    </div>
+                  </>
+                )}
                 <h2>
                   {procedure === "tka"
-                    ? "Knee Axis Analysis"
+                    ? "Analisis lutut"
                     : procedure === "foot"
-                      ? "Hallux Angle Analysis"
-                      : "Pelvic Analysis"}
+                      ? "Analisis kaki"
+                      : "Analisis pelvis"}
                 </h2>
                 <div className={styles.buttonGrid}>
                   {analysisTools.map((item) => (
@@ -5056,12 +5198,11 @@ export default function PlanningWorkspace({
             className={`${styles.modalPanel} ${styles.groupModal}`}
             role="dialog"
             aria-modal="true"
-            aria-label="Group line, crop, dan layer"
+            aria-label="Grup objek"
           >
             <header>
               <div>
-                <small>Canvas objects</small>
-                <h2>Group Objects</h2>
+                <h2>Grup objek</h2>
               </div>
               <Action
                 icon={X}
@@ -5070,36 +5211,25 @@ export default function PlanningWorkspace({
               />
             </header>
             <div className={styles.groupModalBody}>
-              <p>Pilih line, crop, atau layer yang akan bergerak bersama.</p>
+              <p>Pilih objek yang akan bergerak bersama. Pintasan: Ctrl+G atau ⌘G.</p>
               <section>
-                <strong>Lines</strong>
-                {measurements.filter((item) => /^line:/.test(item.id))
-                  .length ? (
-                  measurements
-                    .filter((item) => /^line:/.test(item.id))
-                    .map((item) => (
-                      <label key={item.id} className={styles.groupObjectRow}>
-                        <input
-                          type="checkbox"
-                          checked={groupSelection.includes(item.id)}
-                          onChange={() =>
-                            setGroupSelection((current) =>
-                              current.includes(item.id)
-                                ? current.filter((key) => key !== item.id)
-                                : [...current, item.id],
-                            )
-                          }
-                        />
-                        <span>{item.name}</span>
-                        <small>Line</small>
-                      </label>
-                    ))
-                ) : (
-                  <p className={styles.empty}>Belum ada line.</p>
-                )}
+                <strong>Pengukuran dan panduan</strong>
+                {measurements
+                  .filter((item) => isGroupablePlanningKey(item.id))
+                  .map((item) => (
+                    <label key={item.id} className={styles.groupObjectRow}>
+                      <input
+                        type="checkbox"
+                        checked={groupSelection.includes(item.id)}
+                        onChange={() => toggleGroupSelection(item.id)}
+                      />
+                      <span>{item.name}</span>
+                      <small>{{ line: "Garis", angle: "Sudut", circle: "Lingkaran", guide: "Panduan" }[item.id.split(":")[0]]}</small>
+                    </label>
+                  ))}
               </section>
               <section>
-                <strong>Layers & Crops</strong>
+                <strong>Layer dan potongan</strong>
                 {layers.length ? (
                   layers.map((item) => {
                     const key = `layer:${item.id}`;
@@ -5108,13 +5238,7 @@ export default function PlanningWorkspace({
                         <input
                           type="checkbox"
                           checked={groupSelection.includes(key)}
-                          onChange={() =>
-                            setGroupSelection((current) =>
-                              current.includes(key)
-                                ? current.filter((value) => value !== key)
-                                : [...current, key],
-                            )
-                          }
+                          onChange={() => toggleGroupSelection(key)}
                         />
                         <span>{item.name}</span>
                         <small>{item.kind}</small>
@@ -5131,14 +5255,14 @@ export default function PlanningWorkspace({
                 icon={LockOpen}
                 disabled={!groupSelection.length}
                 onClick={() => {
-                  actions.groupObjects?.({
+                  const ungrouped = actions.groupObjects?.({
                     objectKeys: groupSelection,
                     mode: "ungroup",
                   });
-                  setGroupEditorOpen(false);
+                  if (ungrouped) setGroupEditorOpen(false);
                 }}
               >
-                Ungroup
+                Lepas grup
               </Action>
               <Action
                 icon={Link2}
@@ -5152,7 +5276,7 @@ export default function PlanningWorkspace({
                   if (grouped !== false) setGroupEditorOpen(false);
                 }}
               >
-                Group {groupSelection.length || ""}
+                Grup {groupSelection.length || ""}
               </Action>
             </footer>
           </section>

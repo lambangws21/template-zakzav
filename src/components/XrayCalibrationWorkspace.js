@@ -24,7 +24,7 @@ import {
 } from "@/lib/uiTokens";
 import ThemeToggle from "@/components/ThemeToggle";
 import LayerNameInput from "@/components/LayerNameInput";
-import TkrProblemsGuide from "@/components/digitalTemplating/TkrProblemsGuide";
+import TkrProblemsDialog from "@/components/digitalTemplating/TkrProblemsDialog";
 import LogoutButton from "@/components/LogoutButton";
 import UserProfileBadge from "@/components/UserProfileBadge";
 import { useTheme } from "@/hooks/useTheme";
@@ -284,6 +284,17 @@ import {
   getCircleTangentPointsFromExternalPoint,
 } from "../lib/xray/geometryUtils";
 import { pickTouchLine } from "../lib/xray/lineHitTest";
+import {
+  collectPlanningOverlapHits,
+  PLANNING_TAP_SLOP,
+} from "../lib/xray/planningOverlap";
+import {
+  boundPlanningGroupDelta,
+  capturePlanningGroup,
+  planningObjectKey,
+  resolvePlanningGroup,
+  translatePlanningGroupItem,
+} from "../lib/xray/planningGroups";
 import {
   HKA_MODE_DEFINITIONS,
   getAngleResultOpacity,
@@ -1295,6 +1306,8 @@ export default function XrayCalibrationWorkspace({
   const [addAnchorPointMode, setAddAnchorPointMode] = useState(false);
   const [showPresetPicker, setShowPresetPicker] = useState(false);
   const [selectedLineId, setSelectedLineId] = useState(null);
+  const [planningMultiSelection, setPlanningMultiSelection] = useState(null);
+  const [planningOverlapChoices, setPlanningOverlapChoices] = useState(null);
   const [activeIntersectionAngleKey, setActiveIntersectionAngleKey] =
     useState(null);
   const [intersectionAngleQuadrants, setIntersectionAngleQuadrants] = useState(
@@ -2316,6 +2329,36 @@ export default function XrayCalibrationWorkspace({
       ),
     ];
   }, [cutLayers, selectedCutLayerExtraIds, selectedCutLayerId]);
+  const planningObjectCollections = useMemo(() => ({
+    line: lines,
+    angle: angles,
+    circle: circles,
+    guide: planningGuides,
+    layer: cutLayers,
+  }), [lines, angles, circles, planningGuides, cutLayers]);
+  const selectedPlanningObjectKey =
+    selectedAngleId != null ? planningObjectKey("angle", selectedAngleId) :
+    selectedLineId != null ? planningObjectKey("line", selectedLineId) :
+    selectedCircleId != null ? planningObjectKey("circle", selectedCircleId) :
+    selectedPlanningGuideId != null ? planningObjectKey("guide", selectedPlanningGuideId) :
+    selectedCutLayerId != null ? planningObjectKey("layer", selectedCutLayerId) : null;
+  const selectedPlanningGroupKeys = useMemo(() => {
+    if (!isPlanningLayout) return [];
+    if (planningMultiSelection !== null) {
+      const validKeys = new Set(Object.entries(planningObjectCollections).flatMap(
+        ([kind, items]) => items.map((item) => planningObjectKey(kind, item.id)),
+      ));
+      return planningMultiSelection.filter((key) => validKeys.has(key));
+    }
+    if (selectedCutLayerIds.length) {
+      return selectedCutLayerIds.map((id) => planningObjectKey("layer", id));
+    }
+    return selectedPlanningObjectKey ? [selectedPlanningObjectKey] : [];
+  }, [isPlanningLayout, planningMultiSelection, planningObjectCollections, selectedCutLayerIds, selectedPlanningObjectKey]);
+  const planningGroupHighlight = useMemo(
+    () => new Set(planningMultiSelection === null ? [] : selectedPlanningGroupKeys),
+    [planningMultiSelection, selectedPlanningGroupKeys],
+  );
   const selectedCutLayerIdsSet = useMemo(
     () => new Set(selectedCutLayerIds),
     [selectedCutLayerIds],
@@ -3029,6 +3072,8 @@ export default function XrayCalibrationWorkspace({
   );
 
   const clearActiveCanvasSelection = useCallback(() => {
+    setPlanningOverlapChoices(null);
+    setPlanningMultiSelection(null);
     setSelectedFreeLinePointIndex(null);
     setSelectedLineId(null);
     setActiveIntersectionAngleKey(null);
@@ -9456,6 +9501,48 @@ export default function XrayCalibrationWorkspace({
     ],
   );
 
+  const distanceToPlanningGuide = useCallback((point, guide) => {
+    const geometry =
+      guide.kind === "valgusCut"
+        ? buildValgusCutGeometry(guide.anchorStart, guide.anchorEnd, guide)
+        : guide.kind === "tibialSlope"
+          ? buildTibialSlopeGeometry(
+              guide.anchorStart,
+              guide.anchorEnd,
+              guide,
+            )
+          : buildTibialCutGeometry(
+              guide.anchorStart,
+              guide.anchorEnd,
+              guide,
+            );
+    const visibleSegments = [
+      {
+        x1: guide.anchorStart.x,
+        y1: guide.anchorStart.y,
+        x2: guide.anchorEnd.x,
+        y2: guide.anchorEnd.y,
+      },
+      geometry
+        ? {
+            x1: geometry.baseA.x,
+            y1: geometry.baseA.y,
+            x2: geometry.baseB.x,
+            y2: geometry.baseB.y,
+          }
+        : null,
+      geometry
+        ? {
+            x1: geometry.cutA.x,
+            y1: geometry.cutA.y,
+            x2: geometry.cutB.x,
+            y2: geometry.cutB.y,
+          }
+        : null,
+    ].filter(Boolean);
+    return Math.min(...visibleSegments.map((segment) => distancePointToSegment(point, segment)));
+  }, []);
+
   const findClosestPlanningGuideId = useCallback(
     (imagePoint) => {
       const thresholdInImage =
@@ -9465,57 +9552,16 @@ export default function XrayCalibrationWorkspace({
 
       for (const guide of planningGuides) {
         if (guide.hidden) continue;
-        const geometry =
-          guide.kind === "valgusCut"
-            ? buildValgusCutGeometry(guide.anchorStart, guide.anchorEnd, guide)
-            : guide.kind === "tibialSlope"
-              ? buildTibialSlopeGeometry(
-                  guide.anchorStart,
-                  guide.anchorEnd,
-                  guide,
-                )
-              : buildTibialCutGeometry(
-                  guide.anchorStart,
-                  guide.anchorEnd,
-                  guide,
-                );
-        const visibleSegments = [
-          {
-            x1: guide.anchorStart.x,
-            y1: guide.anchorStart.y,
-            x2: guide.anchorEnd.x,
-            y2: guide.anchorEnd.y,
-          },
-          geometry
-            ? {
-                x1: geometry.baseA.x,
-                y1: geometry.baseA.y,
-                x2: geometry.baseB.x,
-                y2: geometry.baseB.y,
-              }
-            : null,
-          geometry
-            ? {
-                x1: geometry.cutA.x,
-                y1: geometry.cutA.y,
-                x2: geometry.cutB.x,
-                y2: geometry.cutB.y,
-              }
-            : null,
-        ].filter(Boolean);
-
-        for (const segment of visibleSegments) {
-          const distance = distancePointToSegment(imagePoint, segment);
-          if (distance <= thresholdInImage && distance < minDistance) {
-            minDistance = distance;
-            pickedId = guide.id;
-          }
+        const distance = distanceToPlanningGuide(imagePoint, guide);
+        if (distance <= thresholdInImage && distance < minDistance) {
+          minDistance = distance;
+          pickedId = guide.id;
         }
       }
 
       return pickedId;
     },
-    [isCoarsePointer, planningGuides, view.scale],
+    [distanceToPlanningGuide, isCoarsePointer, planningGuides, view.scale],
   );
 
   const findClosestPlanningGuideHandle = useCallback(
@@ -9973,6 +10019,7 @@ export default function XrayCalibrationWorkspace({
       let minDistance = Infinity;
 
       for (const angle of angles) {
+        if (angle.hidden) continue;
         const handles = [
           { key: "p1", x: angle.p1.x, y: angle.p1.y },
           { key: "p2", x: angle.p2.x, y: angle.p2.y },
@@ -10002,6 +10049,7 @@ export default function XrayCalibrationWorkspace({
       let minDistance = Infinity;
 
       for (const angle of angles) {
+        if (angle.hidden) continue;
         const distanceA = distancePointToSegment(imagePoint, {
           x1: angle.p2.x,
           y1: angle.p2.y,
@@ -10700,32 +10748,25 @@ export default function XrayCalibrationWorkspace({
     [cutLayers, isCoarsePointer, modelHeight, modelWidth, view.scale],
   );
 
+  const isPointInCutLayer = useCallback((imagePoint, layer) => {
+    const maskPoints = getLayerMaskDisplayPoints(layer);
+    if (maskPoints) {
+      return pointInPolygon(toLayerShapeLocal(imagePoint, layer), maskPoints);
+    }
+    const local = toLayerLocal(imagePoint, layer);
+    const size = getLayerDisplaySize(layer);
+    return Math.abs(local.x) <= size.width / 2 && Math.abs(local.y) <= size.height / 2;
+  }, [getLayerMaskDisplayPoints, getLayerDisplaySize, toLayerLocal, toLayerShapeLocal]);
+
   const findCutLayerByPoint = useCallback(
     (imagePoint) => {
       for (let i = cutLayers.length - 1; i >= 0; i -= 1) {
         const layer = cutLayers[i];
-        if (layer.hidden) continue;
-        const maskPoints = getLayerMaskDisplayPoints(layer);
-        if (maskPoints) {
-          const local = toLayerShapeLocal(imagePoint, layer);
-          if (pointInPolygon(local, maskPoints)) {
-            return layer.id;
-          }
-          continue;
-        }
-
-        const local = toLayerLocal(imagePoint, layer);
-        const size = getLayerDisplaySize(layer);
-        if (
-          Math.abs(local.x) <= size.width / 2 &&
-          Math.abs(local.y) <= size.height / 2
-        ) {
-          return layer.id;
-        }
+        if (!layer.hidden && isPointInCutLayer(imagePoint, layer)) return layer.id;
       }
       return null;
     },
-    [cutLayers],
+    [cutLayers, isPointInCutLayer],
   );
 
   const renderLayers = useCallback(() => {
@@ -10984,7 +11025,7 @@ export default function XrayCalibrationWorkspace({
           }
         }
 
-        if (selectedCutLayerIdsSet.has(layer.id)) {
+        if (selectedCutLayerIdsSet.has(layer.id) || planningGroupHighlight.has(planningObjectKey("layer", layer.id))) {
           const layerPalette = getLayerPalette(layer.id);
           imageCtx.strokeStyle = layerPalette.border;
           imageCtx.lineWidth = Math.max(
@@ -11594,7 +11635,7 @@ export default function XrayCalibrationWorkspace({
 
     for (const line of lines) {
       if (line.hidden) continue;
-      const isSelected = line.id === selectedLineId;
+      const isSelected = line.id === selectedLineId || planningGroupHighlight.has(planningObjectKey("line", line.id));
       const isHalluxLine = Boolean(line.halluxValgusAnalysisId);
       const isHipLine = Boolean(line.pelvicAnalysisId) || HIP_RESULT_DEFINITIONS.some(
         (item) => item.lineMetrics?.includes(line.metric),
@@ -11838,7 +11879,7 @@ export default function XrayCalibrationWorkspace({
       const p2 = imageToScreenPoint(angle.p2.x, angle.p2.y);
       const p3 = imageToScreenPoint(angle.p3.x, angle.p3.y);
       const value = getAngleDegrees(angle.p1, angle.p2, angle.p3);
-      const isSelected = angle.id === selectedAngleId;
+      const isSelected = angle.id === selectedAngleId || planningGroupHighlight.has(planningObjectKey("angle", angle.id));
       const isHovered =
         hoveredMeasurementInfo?.type === "angle" &&
         hoveredMeasurementInfo.id === angle.id;
@@ -12026,7 +12067,7 @@ export default function XrayCalibrationWorkspace({
       const center = imageToScreenPoint(circle.cx, circle.cy);
       const edge = imageToScreenPoint(circle.cx + circle.radius, circle.cy);
       const radiusPx = Math.hypot(edge.x - center.x, edge.y - center.y);
-      const isSelected = circle.id === selectedCircleId;
+      const isSelected = circle.id === selectedCircleId || planningGroupHighlight.has(planningObjectKey("circle", circle.id));
       const isHovered =
         hoveredMeasurementInfo?.type === "circle" &&
         hoveredMeasurementInfo.id === circle.id;
@@ -12878,7 +12919,7 @@ export default function XrayCalibrationWorkspace({
           ? Math.round(cutImgLenPx * mmPerPixel)
           : null;
       const label = getPlanningGuideLabelText(guide, index, cutLenMm);
-      const isSelectedGuide = guide.id === selectedPlanningGuideId;
+      const isSelectedGuide = guide.id === selectedPlanningGuideId || planningGroupHighlight.has(planningObjectKey("guide", guide.id));
       const isPulsingGuide =
         selectionPulse?.type === "planning" && selectionPulse.id === guide.id;
       const isEmphasizedGuide = isSelectedGuide || isPulsingGuide;
@@ -14329,6 +14370,7 @@ export default function XrayCalibrationWorkspace({
     processedXrayVersion,
     rotation,
     selectionPulse,
+    planningGroupHighlight,
     selectedAngleId,
     selectedAnnotationId,
     selectedCircleId,
@@ -14489,6 +14531,8 @@ export default function XrayCalibrationWorkspace({
       nextCutLayerIdRef.current = 1;
       setHasExportedReport(false);
       setImage(nextImage);
+      setPlanningOverlapChoices(null);
+      setPlanningMultiSelection(null);
       setCropDraftPoints(null);
       setCropToolActive(false);
       setImageName(nextImageName || "xray-image");
@@ -14964,6 +15008,22 @@ export default function XrayCalibrationWorkspace({
     });
   }, [physicalScaleTrigger, mmPerPixel, modelHeight, modelWidth]);
 
+  const prepareSimpleWorkspaceAfterUpload = useCallback(() => {
+    if (!isSimpleUiMode) return;
+
+    setWorkflowOverlayDismissed(true);
+    if (isPlanningLayout) {
+      setSimpleCalibrationModalOpen(false);
+      setSimpleQuickPanelMinimized(false);
+      setNotice("X-ray dimuat. Pilih sisi, lalu kalibrasi skala.");
+      return;
+    }
+
+    openSimpleCalibrationModal(
+      "X-ray sudah masuk. Set skala dengan ruler/marker untuk lanjut ke Ukur & Templating.",
+    );
+  }, [isPlanningLayout, isSimpleUiMode, openSimpleCalibrationModal]);
+
   const useSheetImageAsMain = useCallback(
     async (imageItem) => {
       const candidateSources = buildDriveImageCandidates(
@@ -14990,18 +15050,13 @@ export default function XrayCalibrationWorkspace({
           mainImageFileRef.current = null;
           setMainImageSrc(loaded.src);
           setHasTemporaryMainImage(false);
-          if (isSimpleUiMode) {
-            setWorkflowOverlayDismissed(true);
-            openSimpleCalibrationModal(
-              "X-ray sudah masuk. Set skala dengan ruler/marker untuk lanjut ke Ukur & Templating.",
-            );
-          }
+          prepareSimpleWorkspaceAfterUpload();
         }
       } catch {
         setNotice("Gagal memuat gambar dari Google Drive.");
       }
     },
-    [applyMainImageToWorkspace, isSimpleUiMode, openSimpleCalibrationModal],
+    [applyMainImageToWorkspace, prepareSimpleWorkspaceAfterUpload],
   );
 
   const useSelectedSheetImageAsMain = useCallback(() => {
@@ -15056,12 +15111,7 @@ export default function XrayCalibrationWorkspace({
           readFileAsDataUrl(imageBlob)
             .then((dataUrl) => saveImageToIDB(dataUrl, file.name))
             .catch(() => {});
-          if (isSimpleUiMode) {
-            setWorkflowOverlayDismissed(true);
-            openSimpleCalibrationModal(
-              "X-ray sudah masuk. Set skala dengan ruler/marker untuk lanjut ke Ukur & Templating.",
-            );
-          }
+          prepareSimpleWorkspaceAfterUpload();
         } else {
           URL.revokeObjectURL(nextObjectUrl);
         }
@@ -15075,7 +15125,7 @@ export default function XrayCalibrationWorkspace({
       input.value = "";
       nextImage.src = nextObjectUrl;
     },
-    [applyMainImageToWorkspace, isSimpleUiMode, openSimpleCalibrationModal],
+    [applyMainImageToWorkspace, prepareSimpleWorkspaceAfterUpload],
   );
 
   const clearTouchHoverDismissTimer = useCallback(() => {
@@ -15211,8 +15261,68 @@ export default function XrayCalibrationWorkspace({
     ],
   );
 
+  const selectPlanningCanvasObject = useCallback((kind, id) => {
+    clearActiveCanvasSelection();
+    if (kind === "layer") selectLayerFromCanvas(id, { openPanel: false });
+    if (kind === "line") setSelectedLineId(id);
+    if (kind === "angle") setSelectedAngleId(id);
+    if (kind === "circle") setSelectedCircleId(id);
+    if (kind === "guide") setSelectedPlanningGuideId(id);
+    triggerSelectionPulse(kind === "guide" ? "planning" : kind, id);
+  }, [clearActiveCanvasSelection, selectLayerFromCanvas, triggerSelectionPulse]);
+
+  const selectPlanningIntersection = useCallback((intersectionHit, imagePoint) => {
+    const { overlay, distance } = intersectionHit;
+    const tapAngle =
+      distance <= 10
+        ? null
+        : ((Math.atan2(
+            imagePoint.y - overlay.y,
+            imagePoint.x - overlay.x,
+          ) %
+            (Math.PI * 2)) +
+            Math.PI * 2) %
+          (Math.PI * 2);
+    const currentIndex =
+      intersectionAngleQuadrants[overlay.key] ??
+      overlay.defaultQuadrantIndex;
+    const selectedQuadrant =
+      tapAngle === null
+        ? overlay.quadrants.find(
+            (quadrant) =>
+              quadrant.index ===
+              (activeIntersectionAngleKey === overlay.key
+                ? (currentIndex + 1) % overlay.quadrants.length
+                : currentIndex),
+          )
+        : overlay.quadrants.find((quadrant) => {
+            const offset =
+              ((tapAngle - quadrant.startAngle) % (Math.PI * 2) +
+                Math.PI * 2) %
+              (Math.PI * 2);
+            return offset <= quadrant.delta + 0.0001;
+          });
+    const nextQuadrant =
+      selectedQuadrant || overlay.quadrants[currentIndex];
+    setIntersectionAngleQuadrants((previous) => ({
+      ...previous,
+      [overlay.key]: nextQuadrant.index,
+    }));
+    setActiveIntersectionAngleKey(overlay.key);
+    setPlanningMultiSelection(null);
+    setSelectedLineId(null);
+    setSelectedAngleId(null);
+    setSelectedCircleId(null);
+    setSelectedHkaId(null);
+    setSelectedCutLayerId(null);
+    setSelectedPlanningGuideId(null);
+    setNotice(
+      `Interline ${nextQuadrant.angleDeg.toFixed(1)}°. Tap kuadran lain di sekitar titik potong untuk mengganti sudut.`,
+    );
+  }, [activeIntersectionAngleKey, intersectionAngleQuadrants]);
+
   const handlePointerDown = useCallback(
-    (event) => {
+    (event, replayOverlapPress = false) => {
       if (!image) return;
 
       const currentInteraction = interactionRef.current;
@@ -15246,10 +15356,6 @@ export default function XrayCalibrationWorkspace({
         !isTouchLikePointer &&
         (event.shiftKey || event.metaKey || event.ctrlKey);
 
-      if (isTouchLikePointer && isSimpleUiMode && isMobileViewport) {
-        showTouchHoverDetails(point, imagePoint);
-      }
-
       // A finger covers the exact spot it just tapped, so the touch-commit
       // point for a fresh sequential landmark (hip/hallux/axis/angle/HKA) is
       // frequently off by a few pixels. Instead of ending the gesture right
@@ -15276,6 +15382,113 @@ export default function XrayCalibrationWorkspace({
       }
 
       if (event.button !== 0) return;
+
+      setPlanningOverlapChoices(null);
+      const canPickOverlap =
+        !replayOverlapPress && isPlanningLayout && isMobileViewport &&
+        event.pointerType === "touch" && tool === "pan" &&
+        mobileCanvasMode === "edit" && mobileToolMode === "move" &&
+        !cropToolActive && !centerLockPlacementLayerIds.length &&
+        !showCupAssessment;
+      const overlapHits = canPickOverlap ? collectPlanningOverlapHits(
+        planningObjectCollections,
+        imagePoint,
+        {
+          scale: view.scale,
+          hiddenLineId: hideSavedCalibrationLine ? calibrationLineId : undefined,
+          distanceToGuide: distanceToPlanningGuide,
+          containsLayer: isPointInCutLayer,
+          labelHits: {
+            line: findLineLabelByPoint(point),
+            angle: findAngleLabelByPoint(point),
+            circle: findCircleLabelByPoint(point),
+            guide: findPlanningGuideLabelByPoint(point),
+          },
+        },
+      ) : [];
+      const overlapPending = overlapHits.length > 1;
+
+      const intersectionHit = tool === "pan"
+        ? lineIntersectionAngleOverlaysRef.current
+            .map((overlay) => {
+              const center = imageToScreenPoint(overlay.x, overlay.y);
+              return { overlay, distance: Math.hypot(point.x - center.x, point.y - center.y) };
+            })
+            .filter((entry) => entry.distance <= (isCoarsePointer ? 58 : 44))
+            .sort((first, second) => first.distance - second.distance)[0]
+        : null;
+      let preferredAngle = null;
+      if (isPlanningLayout && tool === "pan" && !cropToolActive) {
+        const angleLabelId = findAngleLabelByPoint(point);
+        const angleAssist = isTouchLikePointer ? findMobileAngleHandleAssistHit(point) : null;
+        const angleHandle = angleAssist || findClosestAngleHandle(imagePoint);
+        const angleId = angleAssist?.angleId ?? angleLabelId ?? angleHandle?.angleId ?? findClosestAngleId(imagePoint);
+        const angle = angles.find((item) => item.id === angleId && !item.hidden);
+        const lineLabelId = findLineLabelByPoint(point);
+        const lineId = lineLabelId ?? findClosestHandle(imagePoint)?.lineId ?? findClosestLineId(imagePoint);
+        const line = lines.find((item) => item.id === lineId);
+        let angleWins = false;
+        if (angle) {
+          const { p1, p2, p3 } = angle;
+          const distanceToAngle = Math.min(
+            distancePointToSegment(imagePoint, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }),
+            distancePointToSegment(imagePoint, { x1: p2.x, y1: p2.y, x2: p3.x, y2: p3.y }),
+          );
+          const distanceToLine = line ? distancePointToSegment(imagePoint, line) : Infinity;
+          angleWins = Boolean(angleAssist || angleLabelId === angle.id ||
+            (lineLabelId === null && distanceToAngle <= distanceToLine + 1 / view.scale));
+        }
+        if (angleWins && (!isTouchLikePointer || mobileCanvasMode !== "edit" || mobileToolMode === "move")) {
+          preferredAngle = {
+            item: angle,
+            label: angleLabelId === angle.id,
+            handle: angleHandle?.angleId === angle.id ? angleHandle.handleKey : null,
+            assist: Boolean(angleAssist),
+          };
+        }
+
+        if (isAdditiveLayerSelection || event.altKey) {
+          const candidates = [
+            ...(angleWins ? [["angle", angle?.id], ["line", lineId]] : [["line", lineId], ["angle", angle?.id]]),
+            ["guide", findPlanningGuideLabelByPoint(point) ?? findClosestPlanningGuideId(imagePoint)],
+            ["circle", findCircleLabelByPoint(point) ?? findClosestCircleId(imagePoint)],
+            ["layer", findCutLayerByPoint(imagePoint)],
+          ].filter(([, id]) => id != null);
+          if (!candidates.length) return;
+
+          const currentIndex = candidates.findIndex(
+            ([kind, id]) => planningObjectKey(kind, id) === selectedPlanningObjectKey,
+          );
+          const [kind, id] = candidates[event.altKey ? (currentIndex + 1) % candidates.length : 0];
+          const key = planningObjectKey(kind, id);
+          if (isAdditiveLayerSelection) {
+            if (
+              kind === "layer" && planningMultiSelection === null &&
+              selectedPlanningGroupKeys.every((item) => item.startsWith("layer:"))
+            ) {
+              selectLayerFromCanvas(id, { additive: true });
+              triggerSelectionPulse("layer", id);
+              return;
+            }
+            const next = selectedPlanningGroupKeys.includes(key)
+              ? selectedPlanningGroupKeys.filter((item) => item !== key)
+              : [...selectedPlanningGroupKeys, key];
+            setPlanningMultiSelection(next);
+            triggerSelectionPulse(kind === "guide" ? "planning" : kind, id);
+            setNotice(`${next.length} objek dipilih. Tekan Ctrl+G atau pilih Grup.`);
+          } else {
+            selectPlanningCanvasObject(kind, id);
+          }
+          return;
+        }
+      }
+      if (!overlapPending) setPlanningMultiSelection(null);
+      // Do not queue a line selection that can override an angle on pointer-up.
+      if (overlapPending || preferredAngle || (isPlanningLayout && intersectionHit)) {
+        pendingMobileLineSettingsRef.current = null;
+      } else if (isTouchLikePointer && isSimpleUiMode && isMobileViewport) {
+        showTouchHoverDetails(point, imagePoint);
+      }
 
       const stageTracePoint = (draft, setDraft, defaults) => {
         const points = draft?.points || [];
@@ -15542,7 +15755,11 @@ export default function XrayCalibrationWorkspace({
         trackMobileGesturePointer(pointerId, point);
         clearMobileLongPress();
 
-        if (consumeMobileDoubleTap(point)) {
+        if (
+          !overlapPending && !replayOverlapPress &&
+          currentInteraction.mode !== "planning-overlap-pending" &&
+          consumeMobileDoubleTap(point)
+        ) {
           clearMobileGesturePointers();
           interactionRef.current = { mode: null, startX: 0, startY: 0 };
           fitImageToViewport();
@@ -15614,6 +15831,9 @@ export default function XrayCalibrationWorkspace({
             }
           }
           if (mobileCanvasLocked) {
+            if (currentInteraction.mode === "planning-overlap-pending") {
+              interactionRef.current = { mode: null };
+            }
             setNotice(
               "Canvas terkunci. Gunakan tombol Lock Canvas untuk mengaktifkan pan/pinch lagi.",
             );
@@ -15639,6 +15859,21 @@ export default function XrayCalibrationWorkspace({
           return;
         }
 
+        if (overlapPending) {
+          interactionRef.current = {
+            mode: "planning-overlap-pending",
+            pointerId,
+            startEvent: event.nativeEvent || event,
+            choices: [
+              ...overlapHits.map(({ kind, item }) => ({ kind, id: item.id })),
+              ...(intersectionHit && !intersectionAngleHidden[intersectionHit.overlay.key]
+                ? [{ kind: "intersection", id: intersectionHit.overlay.key, intersectionHit, imagePoint }]
+                : []),
+            ],
+          };
+          return;
+        }
+
         const longPressAnnotationId = findAnnotationByPoint(point);
         const longPressLayerId = findCutLayerByPoint(imagePoint);
         const longPressHkaId = findClosestHkaId(imagePoint);
@@ -15647,6 +15882,8 @@ export default function XrayCalibrationWorkspace({
         const longPressLineId = findClosestLineId(imagePoint);
         const longPressPlanningGuideId = findClosestPlanningGuideId(imagePoint);
         const hasMobileLongPressTarget =
+          !preferredAngle &&
+          !(isPlanningLayout && intersectionHit) &&
           tool === "pan" &&
           mobileCanvasMode === "pan" &&
           longPressLineId === null &&
@@ -15858,12 +16095,60 @@ export default function XrayCalibrationWorkspace({
         }
       }
 
+      if (preferredAngle) {
+        const { item, label, handle, assist } = preferredAngle;
+        const assistGeometry = assist ? getMobileAngleHandleAssistGeometry(item, handle) : null;
+        clearActiveCanvasSelection();
+        setSelectedAngleId(item.id);
+        triggerSelectionPulse("angle", item.id);
+        setMobilePanelMode("workspace");
+        setActiveRightPanel("measure");
+        syncMobileCanvasSelection("measure");
+        if (handle && (!label || assist)) {
+          if (isTouchLikePointer && !assist) {
+            activateMobileAngleHandleAssist(item.id, handle);
+          } else {
+            setHistoryPaused(true);
+            interactionRef.current = {
+              mode: "move-angle-handle",
+              angleId: item.id,
+              handleKey: handle,
+              pointerOffsetX: assistGeometry ? assistGeometry.handleImagePoint.x - boundedPoint.x : 0,
+              pointerOffsetY: assistGeometry ? assistGeometry.handleImagePoint.y - boundedPoint.y : 0,
+            };
+          }
+        } else if (label) {
+          setHistoryPaused(true);
+          interactionRef.current = {
+            mode: "move-angle-label",
+            angleId: item.id,
+            startX: point.x,
+            startY: point.y,
+            originOffsetX: item.labelOffsetX ?? DEFAULT_ANGLE_LABEL_OFFSET_X,
+            originOffsetY: item.labelOffsetY ?? DEFAULT_ANGLE_LABEL_OFFSET_Y,
+          };
+        } else {
+          if (item.groupId) {
+            setHistoryPaused(true);
+            interactionRef.current = {
+              mode: "move-grouped-angle",
+              angleId: item.id,
+              startImageX: imagePoint.x,
+              startImageY: imagePoint.y,
+            };
+          }
+          setNotice("Angle dipilih. Geser titik untuk menyesuaikan.");
+        }
+        return;
+      }
+
       if (
         isSimpleUiMode &&
         isMobileViewport &&
         isTouchLikePointer &&
         mobileCanvasMode === "pan" &&
         tool === "pan" &&
+        !(isPlanningLayout && intersectionHit) &&
         findClosestLineId(imagePoint) === null
       ) {
         const directLayerId = findCutLayerByPoint(imagePoint);
@@ -16102,67 +16387,9 @@ export default function XrayCalibrationWorkspace({
         return;
       }
 
-      if (tool === "pan") {
-        const intersectionHit = lineIntersectionAngleOverlaysRef.current
-          .map((overlay) => {
-            const center = imageToScreenPoint(overlay.x, overlay.y);
-            return {
-              overlay,
-              distance: Math.hypot(point.x - center.x, point.y - center.y),
-            };
-          })
-          .filter((entry) => entry.distance <= (isCoarsePointer ? 58 : 44))
-          .sort((first, second) => first.distance - second.distance)[0];
-
-        if (intersectionHit) {
-          const { overlay, distance } = intersectionHit;
-          const tapAngle =
-            distance <= 10
-              ? null
-              : ((Math.atan2(
-                  imagePoint.y - overlay.y,
-                  imagePoint.x - overlay.x,
-                ) %
-                  (Math.PI * 2)) +
-                  Math.PI * 2) %
-                (Math.PI * 2);
-          const currentIndex =
-            intersectionAngleQuadrants[overlay.key] ??
-            overlay.defaultQuadrantIndex;
-          const selectedQuadrant =
-            tapAngle === null
-              ? overlay.quadrants.find(
-                  (quadrant) =>
-                    quadrant.index ===
-                    (activeIntersectionAngleKey === overlay.key
-                      ? (currentIndex + 1) % overlay.quadrants.length
-                      : currentIndex),
-                )
-              : overlay.quadrants.find((quadrant) => {
-                  const offset =
-                    ((tapAngle - quadrant.startAngle) % (Math.PI * 2) +
-                      Math.PI * 2) %
-                    (Math.PI * 2);
-                  return offset <= quadrant.delta + 0.0001;
-                });
-          const nextQuadrant =
-            selectedQuadrant || overlay.quadrants[currentIndex];
-          setIntersectionAngleQuadrants((previous) => ({
-            ...previous,
-            [overlay.key]: nextQuadrant.index,
-          }));
-          setActiveIntersectionAngleKey(overlay.key);
-          setSelectedLineId(null);
-          setSelectedAngleId(null);
-          setSelectedCircleId(null);
-          setSelectedHkaId(null);
-          setSelectedCutLayerId(null);
-          setSelectedPlanningGuideId(null);
-          setNotice(
-            `Interline ${nextQuadrant.angleDeg.toFixed(1)}°. Tap kuadran lain di sekitar titik potong untuk mengganti sudut.`,
-          );
-          return;
-        }
+      if (intersectionHit) {
+        selectPlanningIntersection(intersectionHit, imagePoint);
+        return;
       }
 
       const touchLayerHitId =
@@ -18659,6 +18886,18 @@ export default function XrayCalibrationWorkspace({
       };
     },
     [
+      isPlanningLayout,
+      distanceToPlanningGuide,
+      hideSavedCalibrationLine,
+      isPointInCutLayer,
+      planningObjectCollections,
+      selectPlanningCanvasObject,
+      selectPlanningIntersection,
+      intersectionAngleHidden,
+      showCupAssessment,
+      planningMultiSelection,
+      selectedPlanningGroupKeys,
+      selectedPlanningObjectKey,
       activateMobileHandleAssist,
       activateMobileAngleHandleAssist,
       activateMobileHkaHandleAssist,
@@ -19684,6 +19923,64 @@ export default function XrayCalibrationWorkspace({
         return;
       }
 
+      const interaction = interactionRef.current;
+      if (isPlanningLayout && (
+        interaction.mode === "move-cut-layer" ||
+        interaction.mode === "move-line" ||
+        interaction.mode === "move-grouped-angle" ||
+        interaction.mode === "move-circle-center" ||
+        interaction.mode === "move-planning-guide"
+      )) {
+        const groupDrag = interaction.groupDrag ??= (() => {
+          const memberIds = {
+            "move-cut-layer": ["layer", interaction.layerIds || []],
+            "move-line": ["line", [interaction.lineId]],
+            "move-grouped-angle": ["angle", [interaction.angleId]],
+            "move-circle-center": ["circle", [interaction.circleId]],
+            "move-planning-guide": ["guide", [interaction.guideId]],
+          };
+          const [kind, ids] = memberIds[interaction.mode];
+          const sources = planningObjectCollections[kind].filter((item) => ids.includes(item.id));
+          if ((kind === "line" && sources.some((item) => lockedLineIds.has(item.id))) ||
+              (kind === "guide" && sources.some((item) => item.locked))) return false;
+          const groupIds = new Set(sources.map((item) => item.groupId).filter(Boolean));
+          if (!groupIds.size) return false;
+
+          const origins = capturePlanningGroup(planningObjectCollections, groupIds, lockedLineIds);
+          if (kind === "layer") {
+            for (const item of sources) {
+              if (!item.rotationPivot?.enabled) origins.layer.set(item.id, item);
+            }
+          }
+          return origins;
+        })();
+
+        if (groupDrag) {
+          clearSnapPreview();
+          const next = screenToImagePoint(point.x, point.y);
+          const { dx, dy } = boundPlanningGroupDelta(
+            groupDrag,
+            next.x - interaction.startImageX,
+            next.y - interaction.startImageY,
+            modelWidth,
+            modelHeight,
+          );
+          const updateGroup = (kind, schedule) => {
+            if (groupDrag[kind].size) {
+              schedule((items) => items.map((item) =>
+                translatePlanningGroupItem(kind, item, groupDrag[kind].get(item.id), dx, dy),
+              ));
+            }
+          };
+          updateGroup("line", scheduleLinesUpdate);
+          updateGroup("angle", scheduleAnglesUpdate);
+          updateGroup("circle", scheduleCirclesUpdate);
+          updateGroup("guide", schedulePlanningGuidesUpdate);
+          updateGroup("layer", scheduleCutLayersUpdate);
+          return;
+        }
+      }
+
       if (interactionRef.current.mode === "move-cut-layer") {
         clearSnapPreview();
         const {
@@ -20538,6 +20835,9 @@ export default function XrayCalibrationWorkspace({
       }
     },
     [
+      isPlanningLayout,
+      lockedLineIds,
+      planningObjectCollections,
       angles,
       cancelMobileLongPressIfMoved,
       captureMobilePointer,
@@ -20633,6 +20933,23 @@ export default function XrayCalibrationWorkspace({
       removeMobileGesturePointer(event?.pointerId);
       clearMobileLongPress();
       const completedInteractionMode = interactionRef.current.mode;
+
+      if (completedInteractionMode === "planning-overlap-pending") {
+        const pending = interactionRef.current;
+        if (event?.pointerId != null && event.pointerId !== pending.pointerId) return;
+        interactionRef.current = { mode: null };
+        interactionCanvasRectRef.current = null;
+        interactionStartedAtRef.current = 0;
+        releaseActivePointerCapture();
+        if (event?.type === "pointerup" &&
+            Math.hypot(
+              event.clientX - pending.startEvent.clientX,
+              event.clientY - pending.startEvent.clientY,
+            ) < PLANNING_TAP_SLOP) {
+          setPlanningOverlapChoices(pending.choices);
+        }
+        return;
+      }
 
       if (completedInteractionMode === "move-cut-draft-point") {
         if (event?.pointerId != null && event.pointerId !== interactionRef.current.pointerId) return;
@@ -20977,6 +21294,16 @@ export default function XrayCalibrationWorkspace({
 
   const handleCanvasPointerMove = useCallback(
     (e) => {
+      const pending = interactionRef.current;
+      if (pending.mode === "planning-overlap-pending" && e.pointerId === pending.pointerId) {
+        const distance = Math.hypot(
+          e.clientX - pending.startEvent.clientX,
+          e.clientY - pending.startEvent.clientY,
+        );
+        if (distance < PLANNING_TAP_SLOP) return;
+        interactionRef.current = { mode: null };
+        handlePointerDown(pending.startEvent, true);
+      }
       if (tool === "brush") {
         const rect = e.currentTarget.getBoundingClientRect();
         const x = String(e.clientX - rect.left);
@@ -20994,7 +21321,7 @@ export default function XrayCalibrationWorkspace({
       }
       handlePointerMove(e);
     },
-    [tool, handlePointerMove],
+    [tool, handlePointerDown, handlePointerMove],
   );
 
   const handleCanvasPointerLeave = useCallback(
@@ -25125,7 +25452,7 @@ export default function XrayCalibrationWorkspace({
       }
 
       if (key === "l" || key === "d") handleToolChange("draw");
-      if (key === "g") handleToolChange("freeLine");
+      if (key === "g" && !isMeta && !event.altKey) handleToolChange("freeLine");
       if (key === "h" || key === "m" || key === "p" || key === "v")
         handleToolChange("pan");
       if (key === "c") activateCanvasFreeCut();
@@ -27151,80 +27478,40 @@ export default function XrayCalibrationWorkspace({
       input.value = "";
     }
   };
-  const groupPlanningObjects = ({ objectKeys = [], mode = "group" } = {}) => {
-    const selectedKeys = new Set(objectKeys.map(String));
-    const selectedLines = lines.filter((line) =>
-      selectedKeys.has(`line:${line.id}`),
-    );
-    const selectedLayers = cutLayers.filter((layer) =>
-      selectedKeys.has(`layer:${layer.id}`),
-    );
-    const selectedGuides = planningGuides.filter((guide) =>
-      selectedKeys.has(`guide:${guide.id}`),
-    );
-
-    if (mode === "ungroup") {
-      const groupIds = new Set(
-        [...selectedLines, ...selectedLayers, ...selectedGuides]
-          .map((item) => item.groupId)
-          .filter(Boolean),
-      );
-      setLines((previous) =>
-        previous.map((line) =>
-          selectedKeys.has(`line:${line.id}`) || groupIds.has(line.groupId)
-            ? { ...line, groupId: null }
-            : line,
-        ),
-      );
-      setCutLayers((previous) =>
-        previous.map((layer) =>
-          selectedKeys.has(`layer:${layer.id}`) || groupIds.has(layer.groupId)
-            ? { ...layer, groupId: null }
-            : layer,
-        ),
-      );
-      setPlanningGuides((previous) =>
-        previous.map((guide) =>
-          selectedKeys.has(`guide:${guide.id}`) || groupIds.has(guide.groupId)
-            ? { ...guide, groupId: null }
-            : guide,
-        ),
-      );
-      setNotice("Group objek dilepas.");
-      return true;
+  useEffect(() => {
+    if (!isMobileViewport || tool !== "pan" || mobileCanvasMode !== "edit" ||
+        mobileToolMode !== "move" || simpleCalibrationModalOpen || cropToolActive) {
+      setPlanningOverlapChoices(null);
     }
+  }, [cropToolActive, isMobileViewport, mobileCanvasMode, mobileToolMode, simpleCalibrationModalOpen, tool]);
 
-    if (
-      selectedLines.length + selectedLayers.length + selectedGuides.length <
-      2
-    ) {
-      setNotice(
-        "Pilih minimal dua line, correction line, crop, atau layer untuk dibuat grup.",
-      );
+  const groupPlanningObjects = ({ objectKeys = [], mode = "group" } = {}) => {
+    const selectedKeys = new Set(objectKeys);
+    const { count, groupIds } = resolvePlanningGroup(planningObjectCollections, selectedKeys);
+    if (mode === "ungroup" ? !groupIds.size : count < 2) {
+      setNotice(mode === "ungroup" ? "Pilihan belum termasuk dalam grup." : "Pilih minimal dua objek untuk membuat grup.");
       return false;
     }
 
-    const groupId = createTemplatingId();
-    setLines((previous) =>
-      previous.map((line) =>
-        selectedKeys.has(`line:${line.id}`) ? { ...line, groupId } : line,
-      ),
+    const groupId = mode === "ungroup" ? null : createTemplatingId();
+    const assignGroup = (kind) => (items) => items.map((item) =>
+      selectedKeys.has(planningObjectKey(kind, item.id)) || groupIds.has(item.groupId)
+        ? { ...item, groupId }
+        : item,
     );
-    setCutLayers((previous) =>
-      previous.map((layer) =>
-        selectedKeys.has(`layer:${layer.id}`) ? { ...layer, groupId } : layer,
-      ),
-    );
-    setPlanningGuides((previous) =>
-      previous.map((guide) =>
-        selectedKeys.has(`guide:${guide.id}`) ? { ...guide, groupId } : guide,
-      ),
-    );
-    setNotice(
-      `${selectedLines.length + selectedLayers.length + selectedGuides.length} objek digabung. Drag salah satu objek untuk memindahkan grup.`,
-    );
+    setLines(assignGroup("line"));
+    setAngles(assignGroup("angle"));
+    setCircles(assignGroup("circle"));
+    setPlanningGuides(assignGroup("guide"));
+    setCutLayers(assignGroup("layer"));
+    setPlanningOverlapChoices(null);
+    setPlanningMultiSelection(null);
+    setNotice(mode === "ungroup"
+      ? "Grup objek dilepas."
+      : "Grup dibuat. Geser badan salah satu objek untuk memindahkan grup.");
     return true;
   };
+
   const planningActions = {
     upload: () => mainUploadInputRef.current?.click(),
     importJson: () => planningImportInputRef.current?.click(),
@@ -27317,7 +27604,10 @@ export default function XrayCalibrationWorkspace({
         setMobileToolMode("move");
         handleToolChange("pan");
       },
-      active: tool === "pan" && mobileCanvasMode === "edit",
+      active:
+        tool === "pan" &&
+        mobileCanvasMode === "edit" &&
+        mobileToolMode === "move",
     },
     {
       id: "pan",
@@ -33703,6 +33993,7 @@ export default function XrayCalibrationWorkspace({
       <CalibrationWizard
         open={isSimpleUiMode && simpleCalibrationModalOpen}
         isMobile={isMobileViewport}
+        planningLayout={isPlanningLayout}
         onClose={() => {
           setSimpleCalibrationModalOpen(false);
           setSimpleQuickPanelMinimized(false);
@@ -33839,11 +34130,9 @@ export default function XrayCalibrationWorkspace({
         }
         hasCalibration={hasCalibration}
         measurementUnit={measurementUnit}
-        onStartTemplating={() => {
-          setSimpleCalibrationModalOpen(false);
-          setSimpleQuickPanelMinimized(false);
-          openSimpleImplantTemplateOverlay();
-        }}
+        onStartTemplating={
+          isPlanningLayout ? undefined : openSimpleImplantTemplateOverlay
+        }
       />
 
       {isPlanningLayout &&
@@ -34102,53 +34391,12 @@ export default function XrayCalibrationWorkspace({
           </motion.div>
         ) : null}
       </AnimatePresence>
-      <AnimatePresence>
-        {isSimpleUiMode && tkrProblemsGuideOpen ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[98] flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-sm sm:p-6"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) {
-                setTkrProblemsGuideOpen(false);
-              }
-            }}
-          >
-            <motion.section
-              initial={{ opacity: 0, y: 14, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.98 }}
-              transition={PANEL_SPRING}
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="tkr-problems-dialog-title"
-              className="flex max-h-[92dvh] w-full max-w-[1080px] flex-col overflow-hidden rounded-xl border border-slate-600 bg-slate-900 shadow-2xl"
-            >
-              <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-700 px-4 py-3 sm:px-5">
-                <div>
-                  <h2 id="tkr-problems-dialog-title" className="text-sm font-bold text-slate-100 sm:text-base">
-                    Panduan TKA
-                  </h2>
-                  <p className="text-xs text-slate-400">Problem, evaluasi, dan opsi penanganan</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setTkrProblemsGuideOpen(false)}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-600 text-slate-200 hover:bg-slate-800"
-                  aria-label="Tutup Panduan TKA"
-                  title="Tutup"
-                >
-                  <X size={18} />
-                </button>
-              </header>
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                <TkrProblemsGuide embedded />
-              </div>
-            </motion.section>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {isSimpleUiMode && (
+        <TkrProblemsDialog
+          open={tkrProblemsGuideOpen}
+          onClose={() => setTkrProblemsGuideOpen(false)}
+        />
+      )}
       <AnimatePresence>
         {hkaSideModalOpen ? (
           <motion.div
@@ -45006,6 +45254,8 @@ export default function XrayCalibrationWorkspace({
             imageName={imageName}
             hasImage={Boolean(image)}
             calibrated={hasCalibration}
+            calibrationOpen={simpleCalibrationModalOpen}
+            isPhoneViewport={isMobileViewport && !isTabletViewport}
             tools={planningTools}
             actions={planningActions}
             analysisTools={planningAnalysisTools}
@@ -45320,6 +45570,25 @@ export default function XrayCalibrationWorkspace({
               };
             })}
             selectedLayerId={selectedCutLayerId}
+            selectedGroupKeys={selectedPlanningGroupKeys}
+            overlapChoices={planningOverlapChoices}
+            onDismissOverlap={() => setPlanningOverlapChoices(null)}
+            onSelectOverlap={(choice) => {
+              setPlanningOverlapChoices(null);
+              if (choice.kind === "intersection") {
+                selectPlanningIntersection(choice.intersectionHit, choice.imagePoint);
+                return;
+              }
+              selectPlanningCanvasObject(choice.kind, choice.id);
+            }}
+            onToggleOverlapGroup={(key) => {
+              setPlanningMultiSelection((current) => {
+                const keys = current ?? selectedPlanningGroupKeys;
+                return keys.includes(key)
+                  ? keys.filter((item) => item !== key)
+                  : [...keys, key];
+              });
+            }}
             selectedMeasurementId={
               selectedLineId !== null
                 ? `line:${selectedLineId}`
@@ -45333,7 +45602,10 @@ export default function XrayCalibrationWorkspace({
                         ? `hka:${selectedHkaId}:`
                         : null
             }
-            onSelectLayer={(id) => selectLayerFromCanvas(id)}
+            onSelectLayer={(id) => {
+              setPlanningMultiSelection(null);
+              selectLayerFromCanvas(id);
+            }}
             onScaleLayer={scaleSelectedLayerBy}
             onMoveLayer={moveCutLayerInStack}
             onDuplicateLayer={duplicateSelectedCutLayer}
@@ -45706,6 +45978,7 @@ export default function XrayCalibrationWorkspace({
               setNotice(`Nama info pengukuran diubah menjadi “${name}”.`);
             }}
             onSelectMeasurement={(measurementId) => {
+              setPlanningMultiSelection(null);
               const [kind, ...idParts] = String(measurementId).split(":");
               const rawId = idParts.join(":");
               if (kind === "line") {
@@ -49584,7 +49857,10 @@ export default function XrayCalibrationWorkspace({
                 {isSimpleUiMode &&
                 isMobileViewport &&
                 (tool === "hkaAuto" || selectedHkaMobileResult) ? (
-                  <div className="pointer-events-none absolute top-3 right-3 left-3 z-30 flex justify-center">
+                  <div
+                    data-mobile-hka-prompt
+                    className="pointer-events-none absolute top-3 right-3 left-3 z-30 flex justify-center"
+                  >
                     <div className="pointer-events-auto max-w-[min(92vw,420px)] rounded-[22px] border border-cyan-200/80 bg-[#eef2f7]/94 px-3 py-2 text-slate-800 shadow-[3px_3px_10px_rgba(34,211,238,0.16),-3px_-3px_10px_rgba(255,255,255,0.8)] backdrop-blur-xl">
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">

@@ -1,0 +1,114 @@
+.guide {
+  position: absolute;
+  z-index: 40;
+  top: 53px;
+  left: 8px;
+  width: min(270px, calc(100% - 16px));
+  max-height: min(310px, calc(100% - 61px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--pw-line);
+  border-radius: 10px;
+  background: var(--pw-panel);
+  color: var(--pw-text);
+  box-shadow: 0 5px 18px #0005;
+}
+
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  align-items: center;
+  gap: 2px;
+}
+
+.header strong {
+  padding-left: 4px;
+  font-size: 13px;
+}
+
+.guide button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 7px;
+  touch-action: manipulation;
+  font-weight: 700;
+}
+
+.header button {
+  color: var(--pw-text);
+}
+
+.header button:hover,
+.header button[aria-pressed="true"],
+.back:hover:not(:disabled) {
+  background: var(--pw-tint);
+}
+
+.guide button:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: -2px;
+}
+
+.instruction {
+  display: grid;
+  gap: 3px;
+  padding: 4px 4px 8px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.instruction span {
+  color: var(--pw-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.instruction p {
+  margin: 0;
+  font-weight: 700;
+}
+
+.illustration {
+  min-height: 96px;
+  height: min(138px, 22dvh);
+  margin-bottom: 6px;
+  overflow: hidden;
+  border: 1px solid var(--pw-line);
+  border-radius: 7px;
+  background: #f6f7f5;
+}
+
+.illustration > div,
+.illustration svg {
+  width: 100%;
+  height: 100%;
+}
+
+.start,
+.back {
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.start {
+  background: #12644f;
+  color: #fff;
+}
+
+.start:hover {
+  background: #0b4c3b;
+}
+
+.back {
+  border: 1px solid var(--pw-line);
+  color: var(--pw-text);
+}
+
+.back:disabled {
+  opacity: 0.48;
+}
