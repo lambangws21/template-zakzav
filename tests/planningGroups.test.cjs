@@ -66,3 +66,40 @@ test("a mixed drag preserves relative positions and leaves locked members alone"
   assert.equal(origins.line.has(3), false);
   assert.equal(origins.guide.has(1), false);
 });
+
+test("the log lists mixed groups once and keeps names from project metadata", async () => {
+  const { listPlanningGroups, normalizePlanningGroupNames } = await import(
+    "../src/lib/xray/planningGroups.js"
+  );
+  const collections = {
+    line: [{ id: 1, groupId: "first", hidden: true }, { id: 2 }],
+    angle: [{ id: 1, groupId: "first" }],
+    layer: [{ id: 1, groupId: "legacy" }],
+  };
+  const names = normalizePlanningGroupNames({
+    first: "  Koreksi femur  ",
+    legacy: "",
+  });
+  const groups = listPlanningGroups(collections, names);
+  assert.deepEqual(
+    groups.map(({ name, visibleCount }) => [name, visibleCount]),
+    [
+      ["Koreksi femur", 1],
+      ["Grup 1", 1],
+    ],
+  );
+  assert.deepEqual(
+    groups[0].members.map(({ key }) => key),
+    ["line:1", "angle:1"],
+  );
+  const savedNames = JSON.parse(
+    JSON.stringify(
+      Object.fromEntries(groups.map(({ id, name }) => [id, name])),
+    ),
+  );
+  assert.equal(
+    listPlanningGroups(collections, savedNames)[0].name,
+    "Koreksi femur",
+  );
+  assert.deepEqual(normalizePlanningGroupNames(undefined), {});
+});

@@ -291,6 +291,10 @@ import {
 import {
   boundPlanningGroupDelta,
   capturePlanningGroup,
+  listPlanningGroups,
+  MAX_PLANNING_GROUP_NAME_LENGTH,
+  nextPlanningGroupName,
+  normalizePlanningGroupNames,
   planningObjectKey,
   resolvePlanningGroup,
   translatePlanningGroupItem,
@@ -1307,6 +1311,7 @@ export default function XrayCalibrationWorkspace({
   const [showPresetPicker, setShowPresetPicker] = useState(false);
   const [selectedLineId, setSelectedLineId] = useState(null);
   const [planningMultiSelection, setPlanningMultiSelection] = useState(null);
+  const [planningGroupNames, setPlanningGroupNames] = useState({});
   const [planningOverlapChoices, setPlanningOverlapChoices] = useState(null);
   const [activeIntersectionAngleKey, setActiveIntersectionAngleKey] =
     useState(null);
@@ -2336,6 +2341,10 @@ export default function XrayCalibrationWorkspace({
     guide: planningGuides,
     layer: cutLayers,
   }), [lines, angles, circles, planningGuides, cutLayers]);
+  const planningGroups = useMemo(
+    () => isPlanningLayout ? listPlanningGroups(planningObjectCollections, planningGroupNames) : [],
+    [isPlanningLayout, planningObjectCollections, planningGroupNames],
+  );
   const selectedPlanningObjectKey =
     selectedAngleId != null ? planningObjectKey("angle", selectedAngleId) :
     selectedLineId != null ? planningObjectKey("line", selectedLineId) :
@@ -4962,6 +4971,7 @@ export default function XrayCalibrationWorkspace({
       planningSessions,
       planSteps: planSteps.slice(-60),
       planningGuides: planningGuides.slice(-60),
+      planningGroupNames,
       planningGuideMode,
       valgusCutAngleDeg,
       valgusCutSide,
@@ -5021,6 +5031,7 @@ export default function XrayCalibrationWorkspace({
       planSteps,
       planningGuideMode,
       planningGuides,
+      planningGroupNames,
       rightSidebarWidth,
       rotation,
       sourceZoomPercent,
@@ -8657,11 +8668,20 @@ export default function XrayCalibrationWorkspace({
         setPlanSteps(
           Array.isArray(payload.planSteps) ? payload.planSteps.slice(-60) : [],
         );
-        setPlanningGuides(
-          Array.isArray(payload.planningGuides)
-            ? payload.planningGuides.slice(-60)
-            : [],
-        );
+        const restoredPlanningGuides = Array.isArray(payload.planningGuides)
+          ? payload.planningGuides.slice(-60)
+          : [];
+        setPlanningGuides(restoredPlanningGuides);
+        const restoredGroups = listPlanningGroups({
+          line: parsedLines,
+          angle: parsedAngles,
+          circle: parsedCircles,
+          guide: restoredPlanningGuides,
+          layer: validCutLayers,
+        }, normalizePlanningGroupNames(payload.planningGroupNames));
+        setPlanningGroupNames(Object.fromEntries(
+          restoredGroups.map((group) => [group.id, group.name]),
+        ));
         setPlanningGuideMode(payload.planningGuideMode || "valgusCut");
         setValgusCutAngleDeg(Number(payload.valgusCutAngleDeg) || 5);
         setValgusCutSide(payload.valgusCutSide || "Right");
@@ -9125,6 +9145,8 @@ export default function XrayCalibrationWorkspace({
             )
           : null,
       })),
+      planningGuides: planningGuides.map((guide) => ({ ...guide })),
+      planningGroupNames,
       selectedCutLayerExtraIds,
       calibrationLineId,
       calibrationCircleId,
@@ -9219,6 +9241,8 @@ export default function XrayCalibrationWorkspace({
       selectedImplantType,
       selectedImplantLibraryId,
       planningGuideMode,
+      planningGuides,
+      planningGroupNames,
       valgusCutAngleDeg,
       valgusCutSide,
       valgusCutOffsetPx,
@@ -9313,6 +9337,8 @@ export default function XrayCalibrationWorkspace({
         ? snapshot.selectedCutLayerExtraIds
         : [],
     );
+    setPlanningGuides(snapshot.planningGuides.map((guide) => ({ ...guide })));
+    setPlanningGroupNames(snapshot.planningGroupNames);
     setCalibrationLineId(snapshot.calibrationLineId);
     setCalibrationCircleId(snapshot.calibrationCircleId ?? null);
     setLockedLineIds(new Set(snapshot.lockedLineIds));
@@ -10083,6 +10109,7 @@ export default function XrayCalibrationWorkspace({
 
       for (let i = circles.length - 1; i >= 0; i -= 1) {
         const circle = circles[i];
+        if (circle.hidden) continue;
         const centerDistance = Math.hypot(
           imagePoint.x - circle.cx,
           imagePoint.y - circle.cy,
@@ -10136,6 +10163,7 @@ export default function XrayCalibrationWorkspace({
 
       for (let index = circles.length - 1; index >= 0; index -= 1) {
         const circle = circles[index];
+        if (circle.hidden) continue;
         const centerDistance = Math.hypot(
           imagePoint.x - circle.cx,
           imagePoint.y - circle.cy,
@@ -10158,6 +10186,7 @@ export default function XrayCalibrationWorkspace({
     (screenPoint) => {
       for (let index = circles.length - 1; index >= 0; index -= 1) {
         const circle = circles[index];
+        if (circle.hidden) continue;
         const center = imageToScreenPoint(circle.cx, circle.cy);
         const edge = imageToScreenPoint(circle.cx + circle.radius, circle.cy);
         const radiusPx = Math.hypot(edge.x - center.x, edge.y - center.y);
@@ -10480,6 +10509,7 @@ export default function XrayCalibrationWorkspace({
 
     if (snapSettings.center) {
       for (const circle of circles) {
+        if (circle.hidden) continue;
         pushCandidate({
           type: "center",
           x: circle.cx,
@@ -10600,6 +10630,7 @@ export default function XrayCalibrationWorkspace({
 
       if (snapSettings.tangent) {
         for (const circle of circles) {
+          if (circle.hidden) continue;
           const tangentPoints = getCircleTangentPointsFromExternalPoint(
             rawPoint,
             circle,
@@ -12064,6 +12095,7 @@ export default function XrayCalibrationWorkspace({
     }
 
     for (const circle of circles) {
+      if (circle.hidden) continue;
       const center = imageToScreenPoint(circle.cx, circle.cy);
       const edge = imageToScreenPoint(circle.cx + circle.radius, circle.cy);
       const radiusPx = Math.hypot(edge.x - center.x, edge.y - center.y);
@@ -14591,6 +14623,7 @@ export default function XrayCalibrationWorkspace({
       });
       setPlanSteps([]);
       setPlanningGuides([]);
+      setPlanningGroupNames({});
       setSelectedPlanningGuideId(null);
       setAnnotations([]);
       setSelectedAnnotationId(null);
@@ -15439,10 +15472,16 @@ export default function XrayCalibrationWorkspace({
             (lineLabelId === null && distanceToAngle <= distanceToLine + 1 / view.scale));
         }
         if (angleWins && (!isTouchLikePointer || mobileCanvasMode !== "edit" || mobileToolMode === "move")) {
+          const handleKey = angleHandle?.angleId === angle.id ? angleHandle.handleKey : null;
+          const handlePoint = handleKey ? angle[handleKey] : null;
+          // The broad touch target for adjusting endpoints must leave room to drag a grouped stroke.
+          const groupedBodyDrag = replayOverlapPress && angle.groupId &&
+            !angleAssist && handlePoint &&
+            Math.hypot(imagePoint.x - handlePoint.x, imagePoint.y - handlePoint.y) * view.scale > 18;
           preferredAngle = {
             item: angle,
             label: angleLabelId === angle.id,
-            handle: angleHandle?.angleId === angle.id ? angleHandle.handleKey : null,
+            handle: groupedBodyDrag ? null : handleKey,
             assist: Boolean(angleAssist),
           };
         }
@@ -22609,6 +22648,7 @@ export default function XrayCalibrationWorkspace({
       setPlanNote("");
       setPlanSteps([]);
       setPlanningGuides([]);
+      setPlanningGroupNames({});
       setSelectedPlanningGuideId(null);
       setPlanningGuideMode("valgusCut");
       setValgusCutAngleDeg(5);
@@ -27114,6 +27154,7 @@ export default function XrayCalibrationWorkspace({
         metric: circle.metric || circle.name || null,
         side: circle.side,
         source: circle.source,
+        sourceHidden: Boolean(circle.hidden),
         unit: "mm",
         value: linear(circle.radius * 2),
         color: circle.color || DEFAULT_CIRCLE_COLOR,
@@ -27142,6 +27183,7 @@ export default function XrayCalibrationWorkspace({
           ? Number(guide.angleDeg)
           : null,
         guideId: guide.id,
+        sourceHidden: Boolean(guide.hidden),
         color: guide.color || getPlanningGuideAutoColor(guide),
         strokeWidth: Number.isFinite(guide.strokeWidth)
           ? guide.strokeWidth
@@ -27485,6 +27527,15 @@ export default function XrayCalibrationWorkspace({
     }
   }, [cropToolActive, isMobileViewport, mobileCanvasMode, mobileToolMode, simpleCalibrationModalOpen, tool]);
 
+  const updatePlanningGroupMembers = (update) => {
+    const apply = (kind) => (items) => items.map((item) => update(kind, item));
+    setLines(apply("line"));
+    setAngles(apply("angle"));
+    setCircles(apply("circle"));
+    setPlanningGuides(apply("guide"));
+    setCutLayers(apply("layer"));
+  };
+
   const groupPlanningObjects = ({ objectKeys = [], mode = "group" } = {}) => {
     const selectedKeys = new Set(objectKeys);
     const { count, groupIds } = resolvePlanningGroup(planningObjectCollections, selectedKeys);
@@ -27493,23 +27544,54 @@ export default function XrayCalibrationWorkspace({
       return false;
     }
 
-    const groupId = mode === "ungroup" ? null : createTemplatingId();
-    const assignGroup = (kind) => (items) => items.map((item) =>
+    const groupId = mode === "ungroup"
+      ? null
+      : groupIds.values().next().value || createTemplatingId();
+    const groupName = groupId
+      ? planningGroups.find((group) => group.id === groupId)?.name ||
+        nextPlanningGroupName(planningGroups.map((group) => group.name))
+      : null;
+    updatePlanningGroupMembers((kind, item) =>
       selectedKeys.has(planningObjectKey(kind, item.id)) || groupIds.has(item.groupId)
         ? { ...item, groupId }
         : item,
     );
-    setLines(assignGroup("line"));
-    setAngles(assignGroup("angle"));
-    setCircles(assignGroup("circle"));
-    setPlanningGuides(assignGroup("guide"));
-    setCutLayers(assignGroup("layer"));
+    const mergedIds = new Set(Array.from(groupIds, String));
+    setPlanningGroupNames((previous) => {
+      const entries = Object.entries(previous).filter(([id]) => !mergedIds.has(id));
+      if (groupId) entries.push([groupId, groupName]);
+      return Object.fromEntries(entries);
+    });
     setPlanningOverlapChoices(null);
     setPlanningMultiSelection(null);
     setNotice(mode === "ungroup"
       ? "Grup objek dilepas."
       : "Grup dibuat. Geser badan salah satu objek untuk memindahkan grup.");
     return true;
+  };
+
+  const renamePlanningGroup = (id, name) => {
+    const nextName = name.trim().slice(0, MAX_PLANNING_GROUP_NAME_LENGTH);
+    if (!nextName || !planningGroups.some((group) => group.id === id)) return false;
+    setPlanningGroupNames((previous) => ({ ...previous, [id]: nextName }));
+    setNotice(`Nama grup diubah menjadi “${nextName}”.`);
+    return true;
+  };
+
+  const togglePlanningGroupHidden = (id, hidden) => {
+    const group = planningGroups.find((item) => item.id === id);
+    if (!group) return;
+    updatePlanningGroupMembers((kind, item) =>
+      item.groupId === id && Boolean(item.hidden) !== hidden ? { ...item, hidden } : item,
+    );
+    if (hidden && group.members.some((member) =>
+      member.key === selectedPlanningObjectKey || selectedPlanningGroupKeys.includes(member.key),
+    )) {
+      clearActiveCanvasSelection();
+    }
+    setNotice(hidden
+      ? `Grup “${group.name}” disembunyikan.`
+      : `Grup “${group.name}” ditampilkan.`);
   };
 
   const planningActions = {
@@ -27533,6 +27615,8 @@ export default function XrayCalibrationWorkspace({
     deleteLayer: removeSelectedCutLayer,
     cases: () => setPatientCaseManagerOpen(true),
     groupObjects: groupPlanningObjects,
+    renameGroup: renamePlanningGroup,
+    toggleGroupHidden: togglePlanningGroupHidden,
     centerLock: () => {
       if (!selectedCutLayer) {
         setNotice("Pilih layer di canvas terlebih dahulu untuk memakai Center Lock.");
@@ -45571,6 +45655,11 @@ export default function XrayCalibrationWorkspace({
             })}
             selectedLayerId={selectedCutLayerId}
             selectedGroupKeys={selectedPlanningGroupKeys}
+            objectGroups={planningGroups}
+            onSelectGroupMember={(member) => {
+              handleToolChange("pan");
+              selectPlanningCanvasObject(member.kind, member.id);
+            }}
             overlapChoices={planningOverlapChoices}
             onDismissOverlap={() => setPlanningOverlapChoices(null)}
             onSelectOverlap={(choice) => {

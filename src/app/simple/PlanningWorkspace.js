@@ -75,6 +75,7 @@ import { isGroupablePlanningKey } from "@/lib/xray/planningGroups";
 import styles from "./PlanningWorkspace.module.css";
 import MobileTkaLandmarkGuide from "./MobileTkaLandmarkGuide";
 import CanvasOverlapPicker from "./CanvasOverlapPicker";
+import PlanningGroupLog from "./PlanningGroupLog";
 import { GuideContent } from "@/components/LandmarkGuide";
 import RichTextEditor from "@/components/RichTextEditor";
 
@@ -403,6 +404,8 @@ export default function PlanningWorkspace({
   onCustomTargetHkaDeg,
   selectedLayerId,
   selectedGroupKeys,
+  objectGroups,
+  onSelectGroupMember,
   overlapChoices,
   onDismissOverlap,
   onSelectOverlap,
@@ -430,6 +433,7 @@ export default function PlanningWorkspace({
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [groupSelection, setGroupSelection] = useState([]);
   const [logTab, setLogTab] = useState("measurements");
+  const groupMemberSelectionRef = useRef(null);
   useEffect(() => {
     if (navigationRequest?.target !== "measurements") return;
     setLogTab("measurements");
@@ -1468,16 +1472,27 @@ export default function PlanningWorkspace({
     }];
   });
   const overlapOpen = overlapItems.length > 1;
+  const selectedGroupMemberKey = selectedLayer ? `layer:${selectedLayer.id}` : selectedMeasurementId;
+  const selectGroupMember = (member) => {
+    groupMemberSelectionRef.current = member.key === selectedGroupMemberKey ? null : member.key;
+    onSelectGroupMember(member);
+  };
   const hasSelection = Boolean(selectedLayer || activeMeasurementRow);
   const showWorkspaceSheet = Boolean(
     sheet &&
       !focus &&
-      !(overlapOpen && sheet === "selection") &&
+      !overlapOpen &&
       (isCompactLayout
         ? sheet !== "selection" || hasSelection
         : sheet === "tools" || sheet === "more"),
   );
   useEffect(() => {
+    const requestedGroupMember = groupMemberSelectionRef.current;
+    groupMemberSelectionRef.current = null;
+    if (requestedGroupMember && requestedGroupMember === selectedGroupMemberKey) {
+      setMetricEditor(null);
+      return;
+    }
     if (isCompactLayout) {
       setMetricEditor(activeMeasurementRow?.key ?? null);
       if (hasSelection) {
@@ -1498,7 +1513,7 @@ export default function PlanningWorkspace({
         ? null
         : activeMeasurementRow?.key ?? null,
     );
-  }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, isCompactLayout, hasSelection, selectedLayer?.id]);
+  }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, isCompactLayout, hasSelection, selectedLayer?.id, selectedGroupMemberKey]);
   const canProceed = hasImage && calibrated && Boolean(session.side);
   const completedSteps = getCompletedPlanningSteps(session, canProceed);
   const firstIncompleteStep = reference.workflow.findIndex(
@@ -2733,6 +2748,7 @@ export default function PlanningWorkspace({
           {[
             ["measurements", "Ukuran", Ruler, displayedMeasurementRows.length],
             ["implants", "Layer", Layers, layers.length],
+            ["groups", "Grup", Link2, objectGroups.length],
             ["texts", "Teks", PencilLine, annotations.length],
             ["crops", "Potongan", ImagePlus, layers.filter((item) => item.kind === "crop").length],
           ].map(([key, label, TabIcon, count]) => (
@@ -2896,6 +2912,22 @@ export default function PlanningWorkspace({
                   Tambah Foto
                 </Action>
               </div>
+            </section>
+          )}
+          {logTab === "groups" && (
+            <section className={styles.logSection} aria-label="Grup objek">
+              <PlanningGroupLog
+                groups={objectGroups}
+                memberLabels={OVERLAP_LABELS}
+                selectedKey={selectedGroupMemberKey}
+                onSelectMember={selectGroupMember}
+                onRename={actions.renameGroup}
+                onToggleHidden={actions.toggleGroupHidden}
+                onUngroup={(group) => actions.groupObjects({
+                  objectKeys: group.members.map((member) => member.key),
+                  mode: "ungroup",
+                })}
+              />
             </section>
           )}
           {logTab === "texts" && (

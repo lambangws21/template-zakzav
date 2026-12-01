@@ -93,3 +93,57 @@ export function translatePlanningGroupItem(kind, item, origin, dx, dy) {
       return item;
   }
 }
+
+export const MAX_PLANNING_GROUP_NAME_LENGTH = 80;
+
+export function normalizePlanningGroupNames(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([id, name]) => {
+      if (typeof name !== "string") return [];
+      const normalized = name.trim().slice(0, MAX_PLANNING_GROUP_NAME_LENGTH);
+      return normalized ? [[id, normalized]] : [];
+    }),
+  );
+}
+
+export function nextPlanningGroupName(existingNames) {
+  const names = new Set(existingNames);
+  let index = 1;
+  while (names.has(`Grup ${index}`)) index++;
+  return `Grup ${index}`;
+}
+
+export function listPlanningGroups(collections, names = {}) {
+  const groups = new Map();
+  for (const [kind, items] of Object.entries(collections)) {
+    for (const item of items) {
+      if (!item.groupId) continue;
+      const id = item.groupId;
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push({
+        id: item.id,
+        key: planningObjectKey(kind, item.id),
+        kind,
+        name: item.name,
+        hidden: Boolean(item.hidden),
+      });
+    }
+  }
+
+  const reservedNames = Array.from(groups.keys(), (id) =>
+    Object.hasOwn(names, id) ? names[id] : null,
+  );
+  return Array.from(groups, ([id, members]) => {
+    const name = Object.hasOwn(names, id)
+      ? names[id]
+      : nextPlanningGroupName(reservedNames);
+    reservedNames.push(name);
+    return {
+      id,
+      name,
+      members,
+      visibleCount: members.filter((member) => !member.hidden).length,
+    };
+  });
+}

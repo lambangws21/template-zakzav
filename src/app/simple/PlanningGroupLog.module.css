@@ -1,0 +1,107 @@
+.groups {
+  display: grid;
+  gap: 7px;
+}
+
+.group {
+  min-width: 0;
+  border: 1px solid var(--pw-line);
+  border-radius: 8px;
+  background: var(--pw-panel);
+}
+
+.group > summary {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.group[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.group > summary:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: -2px;
+}
+
+.group > summary strong,
+.group > summary small,
+.member > span,
+.member > small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.group small,
+.empty {
+  color: var(--pw-muted);
+  font-size: 11px;
+}
+
+.content {
+  display: grid;
+  gap: 7px;
+  padding: 7px;
+  border-top: 1px solid var(--pw-line);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.content .actions button,
+.content .member {
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 1px solid var(--pw-line);
+  border-radius: 6px;
+  color: var(--pw-text);
+  background: var(--pw-bg);
+  font-size: 11px;
+  touch-action: manipulation;
+}
+
+.content .actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.content .actions button:hover:not(:disabled),
+.content .member:hover:not(:disabled),
+.content .member[aria-current="true"] {
+  border-color: var(--pw-accent);
+  color: var(--pw-accent);
+  background: var(--pw-tint);
+}
+
+.rename {
+  display: grid;
+  gap: 5px;
+}
+
+.members {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.content .member {
+  width: 100%;
+  text-align: left;
+}
