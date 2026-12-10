@@ -13,6 +13,7 @@ import { DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT } from "@/lib/googleSheetImageUtils
 import { accuracyToneClasses, classifyImplantAccuracy } from "@/lib/implantAccuracy";
 import { compareActualToSelection, getPrimarySizeSelection, parseSizeSelection } from "@/lib/preOpSizing.mjs";
 import RichTextEditor from "./RichTextEditor";
+import { readCaseDraft, removeCaseDraft, saveCaseDraft } from "@/lib/xray/caseWorkspaceStorage";
 
 const APPS_SCRIPT_URL = DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT;
 
@@ -140,7 +141,7 @@ function extractNum(label) {
 
 // ─── Size Input Field ─────────────────────────────────────────────────────────
 
-function SizeField({ label, unit, hint, value, onChange, isPreOp, colorKey, optional }) {
+function SizeField({ label, ariaLabel, unit, hint, value, onChange, isPreOp, colorKey, optional }) {
   const cls = COLOR_MAP[colorKey] || COLOR_MAP.slate;
   return (
     <label className="flex flex-col gap-0.5">
@@ -156,7 +157,8 @@ function SizeField({ label, unit, hint, value, onChange, isPreOp, colorKey, opti
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={hint}
-        className={`w-full rounded-xl border px-2.5 py-1.5 text-xs text-slate-800 outline-none transition focus:ring-2 ${
+        aria-label={ariaLabel}
+        className={`min-h-10 w-full rounded-xl border px-2.5 py-1.5 text-base sm:text-xs text-slate-800 outline-none transition focus:ring-2 ${
           isPreOp
             ? `border-blue-200 bg-blue-50/60 focus:ring-blue-100 focus:border-blue-400`
             : `${cls.border} ${cls.bg} ${cls.ring}`
@@ -167,6 +169,19 @@ function SizeField({ label, unit, hint, value, onChange, isPreOp, colorKey, opti
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
+
+function getInitialOperationDate(patientCase) {
+  const savedDate = String(patientCase.operationDate || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(savedDate)) return savedDate;
+  if (patientCase.postOpUpdatedAt || patientCase.actualImplantLabel ||
+      patientCase.actualSizeNum != null || patientCase.postOpHka != null ||
+      patientCase.postOpNotes || patientCase.postOpPhotos?.length) return "";
+
+  const today = new Date();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+  return `${today.getFullYear()}-${month}-${day}`;
+}
 
 export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCase, onSaved }) {
   const procType = useMemo(() => detectProcedure(patientCase?.procedure), [patientCase?.procedure]);
@@ -187,23 +202,23 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
   const [error, setError]     = useState("");
   const [postOpPhotos, setPostOpPhotos] = useState([]); // array of dataURL strings
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [draftCaseId, setDraftCaseId] = useState(null);
+  const [draftStatus, setDraftStatus] = useState("");
+  const draftBaseline = useRef("");
+  const draftWrites = useRef(Promise.resolve());
+  const dialogRef = useRef(null);
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
 
-  // Reset on open
   useEffect(() => {
-    if (!isOpen || !patientCase) return;
-    setOperationDate(patientCase.operationDate || "");
-    setPostOpHka(patientCase.postOpHka != null ? String(patientCase.postOpHka) : "");
-    setPostOpNotes(patientCase.postOpNotes || "");
-    setPostOpPhotos(patientCase.postOpPhotos || []);
+    setDraftCaseId(null);
+    setDraftStatus("");
+    if (!patientCase) return;
+    let cancelled = false;
     setLightboxPhoto(null);
     setDone(false);
     setError("");
 
-    // Pre-fill primary actual size from existing data
-    setActualPrimary(patientCase.actualSizeNum != null ? String(patientCase.actualSizeNum) : "");
-    // Pre-fill pre-op size from stored value or extract from implantLabel
     const plannedPrimary = getPrimarySizeSelection(patientCase);
     setPreOpPrimary(plannedPrimary?.label || String(extractNum(patientCase.implantLabel) || ""));
     // Pre-fill extras from existing actualImplantLabel (best-effort parsing)
@@ -218,8 +233,53 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
         if (num) prefillExtras[ex.key] = num[1];
       }
     });
-    setExtras(prefillExtras);
-  }, [isOpen, patientCase]);
+    const initial = {
+      operationDate: getInitialOperationDate(patientCase),
+      postOpHka: patientCase.postOpHka != null ? String(patientCase.postOpHka) : "",
+      postOpNotes: patientCase.postOpNotes || "",
+      postOpPhotos: patientCase.postOpPhotos || [],
+      actualPrimary: patientCase.actualSizeNum != null ? String(patientCase.actualSizeNum) : "",
+      extras: prefillExtras,
+    };
+    function applyDraft(draft, status) {
+      if (cancelled) return;
+      const fields = draft || initial;
+      draftBaseline.current = JSON.stringify(fields);
+      setOperationDate(fields.operationDate);
+      setPostOpHka(fields.postOpHka);
+      setPostOpNotes(fields.postOpNotes);
+      setPostOpPhotos(fields.postOpPhotos);
+      setActualPrimary(fields.actualPrimary);
+      setExtras(fields.extras);
+      setDraftStatus(status);
+      setDraftCaseId(patientCase.id);
+    }
+    draftWrites.current.then(() => readCaseDraft(patientCase.id))
+      .then((draft) => applyDraft(draft, draft ? "Draf dari perangkat ini dipulihkan." : ""))
+      .catch(() => applyDraft(null, "Draf di perangkat ini belum dapat dimuat."));
+    return () => { cancelled = true; };
+  }, [patientCase, config]);
+
+  useEffect(() => {
+    if (!patientCase || draftCaseId !== patientCase.id || done) return;
+    const fields = { operationDate, postOpHka, postOpNotes, postOpPhotos, actualPrimary, extras };
+    const next = JSON.stringify(fields);
+    if (next === draftBaseline.current) return;
+    draftBaseline.current = next;
+    let current = true;
+    const write = draftWrites.current.then(() => saveCaseDraft(patientCase.id, fields));
+    draftWrites.current = write.catch(() => {});
+    write.then(() => {
+      if (current) setDraftStatus("Draf tersimpan di perangkat ini.");
+    }).catch(() => {
+      if (current) setDraftStatus("Draf belum tersimpan. Periksa penyimpanan perangkat.");
+    });
+    return () => { current = false; };
+  }, [patientCase, draftCaseId, done, operationDate, postOpHka, postOpNotes, postOpPhotos, actualPrimary, extras]);
+
+  useEffect(() => {
+    if (isOpen) dialogRef.current?.focus({ preventScroll: true });
+  }, [isOpen]);
 
   const setExtra = (key, val) => setExtras((prev) => ({ ...prev, [key]: val }));
 
@@ -321,6 +381,7 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
   };
 
   const handleSave = async () => {
+    if (draftCaseId !== patientCase.id || saving) return;
     if (actualPrimary === "" && !buildActualLabel()) {
       setError("Isi minimal ukuran implan actual.");
       return;
@@ -358,6 +419,9 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
       if (remote?.postOpPhotosJson) {
         try { savedPhotos = JSON.parse(remote.postOpPhotosJson); } catch (_) {}
       }
+      const clearDraft = draftWrites.current.then(() => removeCaseDraft(patientCase.id));
+      draftWrites.current = clearDraft.catch(() => {});
+      await draftWrites.current;
       setDone(true);
       if (onSaved) onSaved(patientCase.id, {
         preOpComponents: preOpPayload.preOpComponents,
@@ -369,6 +433,9 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
         postOpNotes: postOpNotes.trim(),
         postOpPhotos: savedPhotos,
         postOpUpdatedAt: remote?.postOpUpdatedAt || new Date().toISOString(),
+        postOpPhotosUpdatedAt: remote?.postOpPhotosUpdatedAt ||
+          (JSON.stringify(postOpPhotos) !== JSON.stringify(patientCase.postOpPhotos || [])
+            ? new Date().toISOString() : patientCase.postOpPhotosUpdatedAt),
         _cloud: true,
       });
     } catch (err) {
@@ -395,9 +462,9 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
         exit={{ scale: 0.9, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <img src={lightboxPhoto} alt="preview" className="max-h-[85dvh] max-w-full rounded-3xl object-contain" />
-        <button type="button" onClick={() => setLightboxPhoto(null)}
-          className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
+        <img src={lightboxPhoto} alt="Foto Post-Op diperbesar" className="max-h-[85dvh] max-w-full rounded-3xl object-contain" />
+        <button type="button" onClick={() => setLightboxPhoto(null)} aria-label="Tutup pratinjau Post-Op"
+          className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
           <X className="h-4 w-4" />
         </button>
       </motion.div>
@@ -412,9 +479,21 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+          onClick={(e) => { if (!saving && e.target === e.currentTarget) onClose(); }}
         >
           <motion.div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="post-op-form-title"
+            aria-busy={saving}
+            tabIndex={-1}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              if (lightboxPhoto) setLightboxPhoto(null);
+              else if (!saving) onClose();
+            }}
             data-glass-tone="light"
             className="glass-panel w-full max-w-[min(100%,480px)] overflow-hidden rounded-t-[28px] rounded-b-[28px] border border-white/60 bg-[#f8fafc] shadow-[0_30px_80px_rgba(0,0,0,0.35)] sm:rounded-[28px]"
             initial={{ y: 60, scale: 0.96, opacity: 0 }}
@@ -430,7 +509,7 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-black text-white">Data Post-Op</p>
+                  <h2 id="post-op-form-title" className="text-sm font-black text-white">Data Post-Op</h2>
                   <span className={`rounded-full px-2 py-0.5 text-[8px] font-black ${cls.badge}`}>
                     {config.badge}
                   </span>
@@ -438,14 +517,14 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                 <p className="truncate text-[10px] text-slate-400">{patientCase.patientName}</p>
               </div>
               {onMinimize && (
-                <button type="button" onClick={onMinimize}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
-                  title="Minimize">
+                <button type="button" onClick={onMinimize} disabled={saving}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
+                  aria-label="Minimalkan formulir Post-Op">
                   <Minus className="h-4 w-4" />
                 </button>
               )}
-              <button type="button" onClick={onClose}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20">
+              <button type="button" onClick={onClose} disabled={saving} aria-label="Tutup formulir Post-Op"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -475,7 +554,9 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
               )}
               <div className="space-y-4 px-5 py-4">
 
-                {done ? (
+                {draftCaseId !== patientCase.id ? (
+                  <p role="status" className="text-xs font-semibold text-slate-600">Memuat formulir Post-Op…</p>
+                ) : done ? (
                   <motion.div
                     initial={{ opacity: 0, scale: 0.95 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -491,7 +572,20 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                   </motion.div>
                 ) : (
                   <>
-                    {/* Foto Post-Op — di atas supaya langsung terlihat */}
+                    {draftStatus && <p role="status" className="text-xs text-slate-600">{draftStatus}</p>}
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                        <Calendar className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                        Tanggal operasi
+                      </span>
+                      <input
+                        type="date"
+                        value={operationDate}
+                        onChange={(event) => setOperationDate(event.target.value)}
+                        className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-800 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
+                      />
+                    </label>
+
                     <div className="space-y-2 rounded-2xl border border-teal-200 bg-teal-50/60 p-3">
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-teal-700">
@@ -517,16 +611,18 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                       <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden"
                         onChange={(e) => { handlePhotoFiles(e.target.files); e.target.value = ""; }} />
                       {postOpPhotos.length > 0 ? (
-                        <div className="grid grid-cols-4 gap-1.5">
+                        <div className="grid grid-cols-3 gap-1.5 min-[420px]:grid-cols-4">
                           {postOpPhotos.map((src, idx) => (
                             <div key={idx} className="group relative aspect-square overflow-hidden rounded-xl border border-teal-200 bg-white">
                               <img src={src} alt={`foto-${idx + 1}`} className="h-full w-full object-cover" />
                               <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/40 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
                                 <button type="button" onClick={() => setLightboxPhoto(src)}
+                                  aria-label={`Perbesar foto Post-Op ${idx + 1}`}
                                   className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-slate-700 sm:h-6 sm:w-6">
                                   <ZoomIn className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                                 </button>
                                 <button type="button" onClick={() => removePhoto(idx)}
+                                  aria-label={`Hapus foto Post-Op ${idx + 1}`}
                                   className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/90 text-white sm:h-6 sm:w-6">
                                   <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                                 </button>
@@ -545,20 +641,10 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                         <button type="button" onClick={() => fileInputRef.current?.click()}
                           className="flex w-full flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-teal-200 bg-white py-4 text-teal-400 hover:bg-teal-50">
                           <ImagePlus className="h-7 w-7" />
-                          <span className="text-[9px] font-bold">Tap untuk tambah foto post-op</span>
+                          <span className="text-[9px] font-bold">Tambahkan foto Post-Op</span>
                         </button>
                       )}
                     </div>
-
-                    {/* Tanggal operasi */}
-                    <label className="flex flex-col gap-1">
-                      <div className="flex items-center gap-1.5">
-                        <Calendar className="h-3 w-3 text-slate-400" />
-                        <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">Tanggal Operasi</span>
-                      </div>
-                      <input type="date" value={operationDate} onChange={(e) => setOperationDate(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 outline-none transition focus:border-slate-400 focus:ring-2 focus:ring-slate-100" />
-                    </label>
 
                     {/* ── Implant section ── */}
                     <div className={`space-y-3 rounded-2xl border ${cls.border} ${cls.bg} p-4`}>
@@ -603,6 +689,7 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                           </span>
                           <SizeField
                             label=""
+                            ariaLabel={`Ukuran aktual ${config.primary.label}`}
                             unit={config.primary.unit}
                             hint={config.primary.hint}
                             value={actualPrimary}
@@ -681,7 +768,7 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                     </label>
 
                     {error && (
-                      <p className="rounded-xl bg-red-50 px-3 py-2 text-[10px] text-red-600">{error}</p>
+                      <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-[10px] text-red-600">{error}</p>
                     )}
 
                     <div className="flex gap-2 pb-1">
@@ -690,7 +777,7 @@ export default function PostOpDataModal({ isOpen, onClose, onMinimize, patientCa
                         {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                         {saving ? "Menyimpan..." : "Simpan Data Post-Op"}
                       </button>
-                      <button type="button" onClick={onClose}
+                      <button type="button" onClick={onClose} disabled={saving}
                         className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs font-black text-slate-500">
                         Batal
                       </button>

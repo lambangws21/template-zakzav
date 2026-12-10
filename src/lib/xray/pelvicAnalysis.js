@@ -91,6 +91,12 @@ export function getMissingPelvicLines(landmarks) {
   );
 }
 
+export function getPendingPelvicContinuation(landmarks) {
+  const keys = new Set((landmarks || []).map((item) => item.key));
+  if (!PELVIC_QUICK_LANDMARK_KEYS.every((key) => keys.has(key))) return [];
+  return getPelvicLandmarkSet("continuation").filter((item) => !keys.has(item.key));
+}
+
 export const HIP_RESULT_DEFINITIONS = [
   { key: "LLD", label: "Selisih panjang tungkai", color: "#f472b6", lineMetrics: ["ITD", "LLD", "Hip Length R", "Hip Length L"] },
   { key: "Hip Length R", label: "Panjang hip kanan", color: "#f472b6", lineMetrics: ["ITD", "Hip Length R"] },

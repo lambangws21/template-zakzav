@@ -40,6 +40,8 @@ import {
   LayoutTemplate,
   LogOut,
   Settings,
+  ArrowLeftRight,
+  Archive,
   X as XIcon,
 } from "lucide-react";
 import PostOpDataModal from "./PostOpDataModal";
@@ -51,6 +53,7 @@ import ThemeToggle from "./ThemeToggle";
 import UserProfileBadge from "./UserProfileBadge";
 import CaseAccessGate from "./CaseAccessGate";
 import RichTextEditor, { richTextToPlainText } from "./RichTextEditor";
+import { readCaseProject, removeCaseDraft, removeCaseProject, saveCaseProject } from "@/lib/xray/caseWorkspaceStorage";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT } from "@/lib/googleSheetImageUtils";
 import { getCaseSizeMatch, normalizeSizeValue, parseSizeSelection } from "@/lib/preOpSizing.mjs";
@@ -60,7 +63,7 @@ const APPS_SCRIPT_URL = DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT;
 
 // ─── Delete Confirm Modal ──────────────────────────────────────────────────────
 
-function DeleteConfirmModal({ caseData, onConfirm, onCancel }) {
+function DeleteConfirmModal({ caseData, busy, error, onConfirm, onCancel }) {
   if (typeof document === "undefined" || !caseData) return null;
   const name = caseData.patientName || "Tanpa Nama";
   const proc = (caseData.procedure || "").split("(")[0].trim() || "—";
@@ -72,7 +75,7 @@ function DeleteConfirmModal({ caseData, onConfirm, onCancel }) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        onClick={onCancel}
+        onClick={busy ? undefined : onCancel}
         className="fixed inset-0 z-[99999] flex items-center justify-center p-6"
         style={{ background: "rgba(4,6,18,0.82)", backdropFilter: "blur(10px)" }}
       >
@@ -82,6 +85,10 @@ function DeleteConfirmModal({ caseData, onConfirm, onCancel }) {
           exit={{ opacity: 0, scale: 0.88, y: 20 }}
           transition={{ type: "spring", damping: 24, stiffness: 300 }}
           onClick={(e) => e.stopPropagation()}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="delete-case-title"
+          aria-busy={busy}
           className="relative w-full max-w-[300px]"
         >
           {/* Icon floating above */}
@@ -108,16 +115,18 @@ function DeleteConfirmModal({ caseData, onConfirm, onCancel }) {
 
             <div className="my-4 h-px" style={{ background: "rgba(255,255,255,0.07)" }} />
 
-            <p className="text-[22px] font-black leading-tight text-white">Hapus kasus ini?</p>
+            <h2 id="delete-case-title" className="text-[22px] font-black leading-tight text-white">Hapus kasus ini?</h2>
             <p className="mt-2 text-[11px] leading-relaxed" style={{ color: "#7c6e8a" }}>
-              Data kasus, rencana templating, dan foto akan dihapus permanen dan tidak dapat dikembalikan.
+              Catatan kasus ini akan dihapus dari daftar kasus.
             </p>
 
+            {error && <p role="alert" className="mt-3 text-xs text-red-300">{error}</p>}
             <div className="mt-6 flex gap-3">
               <button
                 type="button"
                 onClick={onCancel}
-                className="flex-1 rounded-2xl py-3 text-[13px] font-black text-white transition hover:brightness-110 active:scale-95"
+                disabled={busy}
+                className="flex-1 rounded-2xl py-3 text-[13px] font-black text-white transition hover:brightness-110 active:scale-95 disabled:opacity-50"
                 style={{ background: "#0f0c14" }}
               >
                 Batal
@@ -125,10 +134,11 @@ function DeleteConfirmModal({ caseData, onConfirm, onCancel }) {
               <button
                 type="button"
                 onClick={onConfirm}
-                className="flex-1 rounded-2xl py-3 text-[13px] font-black text-white transition hover:brightness-110 active:scale-95"
+                disabled={busy}
+                className="flex-1 rounded-2xl py-3 text-[13px] font-black text-white transition hover:brightness-110 active:scale-95 disabled:opacity-50"
                 style={{ background: "#dc2626", boxShadow: "0 4px 16px rgba(220,38,38,0.4)" }}
               >
-                Ya, Hapus
+                {busy ? "Menghapus…" : error ? "Coba hapus lagi" : "Ya, Hapus"}
               </button>
             </div>
           </div>
@@ -141,20 +151,45 @@ function DeleteConfirmModal({ caseData, onConfirm, onCancel }) {
 
 // ─── Local cache utils ─────────────────────────────────────────────────────────
 
+function isCaseRecord(item) {
+  return Boolean(item && typeof item.id === "string" && item.id.trim() &&
+    [item.patientName, item.procedure, item.imageName].every(
+      (value) => value == null || typeof value === "string",
+    ));
+}
+
 function loadCases() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(isCaseRecord) : [];
   } catch {
     return [];
   }
+}
+
+function needsCaseSync(item) {
+  return !item._cloud || Boolean(item._pendingEdit);
+}
+
+function isBackupImage(value) {
+  return typeof value === "string" && /^(?:data:image\/[\w.+-]+[;,]|https?:\/\/)/i.test(value);
+}
+
+function isBackupCase(item) {
+  return isCaseRecord(item) &&
+    [item.snapshot, item.snapshotUrl].every((value) => !value || isBackupImage(value)) &&
+    [item.prePhotos, item.postOpPhotos].every(
+      (photos) => photos == null || (Array.isArray(photos) && photos.every(isBackupImage)),
+    ) &&
+    (item.hkaSummary == null || Array.isArray(item.hkaSummary));
 }
 
 function saveCases(cases) {
   try {
     // Strip large base64 snapshots before caching; snapshotUrl is enough
     const slim = cases.map((c) => {
-      if (c._cloud && c.snapshot && c.snapshot.startsWith("data:")) {
+      if (c._cloud && c.snapshotUrl && !c._restoredBackup && !c._localSnapshotOverride && c.snapshot?.startsWith("data:")) {
         const { snapshot, ...rest } = c;
         return rest;
       }
@@ -167,12 +202,46 @@ function saveCases(cases) {
   }
 }
 
+function mergeCaseMetadata(remote, local) {
+  if (!local) return remote;
+  return {
+    ...remote,
+    ...(local._localSnapshotOverride ? { snapshot: local.snapshot, _localSnapshotOverride: true } : {}),
+    patientRecordId: remote.patientRecordId || local.patientRecordId,
+    operativeSide: remote.operativeSide || local.operativeSide,
+    plannedOperationDate: remote.plannedOperationDate || local.plannedOperationDate,
+    preOpUpdatedAt: remote.preOpUpdatedAt || local.preOpUpdatedAt,
+    prePhotosUpdatedAt: remote.prePhotosUpdatedAt || local.prePhotosUpdatedAt,
+    postOpPhotosUpdatedAt: remote.postOpPhotosUpdatedAt || local.postOpPhotosUpdatedAt,
+  };
+}
+
 function mergeCloudAndLocalCases(localCases, cloudCases) {
+  const localById = new Map(localCases.map((item) => [item.id, item]));
   const remoteIds = new Set(cloudCases.map((item) => item.id));
   const localOnly = localCases.filter(
-    (item) => item?.id && !remoteIds.has(item.id) && !item._cloud,
+    (item) => !remoteIds.has(item.id) && (needsCaseSync(item) || item._restoredBackup),
   );
-  return [...cloudCases, ...localOnly]
+  const mergedRemote = cloudCases.map((remote) => {
+    const local = localById.get(remote.id);
+    const item = mergeCaseMetadata(remote, local);
+    if (local && !local._cloud) return local;
+    const pending = local?._pendingEdit;
+    if (local?._restoredBackup) {
+      return {
+        ...item,
+        snapshot: local.snapshot || item.snapshot,
+        snapshotUrl: local.snapshotUrl || item.snapshotUrl,
+        prePhotos: [...new Set([...(item.prePhotos || []), ...(local.prePhotos || [])])],
+        postOpPhotos: [...new Set([...(item.postOpPhotos || []), ...(local.postOpPhotos || [])])],
+        _restoredBackup: true,
+        ...pending,
+        _pendingEdit: pending,
+      };
+    }
+    return pending ? { ...item, ...pending, _pendingEdit: pending } : item;
+  });
+  return [...mergedRemote, ...localOnly]
     .sort((a, b) => new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime())
     .slice(0, 200);
 }
@@ -428,6 +497,9 @@ function buildCloudCreatePayload(caseData) {
       : "";
   return {
     ...caseData,
+    _pendingEdit: undefined,
+    _restoredBackup: undefined,
+    _localSnapshotOverride: undefined,
     snapshot: undefined,
     snapshotDataUrl,
     hkaSummary: Array.isArray(caseData?.hkaSummary) ? caseData.hkaSummary : [],
@@ -442,6 +514,10 @@ function buildCloudCreatePayload(caseData) {
 function buildCloudUpdatePayload(caseData) {
   return {
     patientName: caseData?.patientName || "",
+    patientRecordId: caseData?.patientRecordId || "",
+    operativeSide: caseData?.operativeSide || "",
+    plannedOperationDate: caseData?.plannedOperationDate || "",
+    preOpUpdatedAt: caseData?.preOpUpdatedAt || "",
     procedure: caseData?.procedure || "",
     notes: caseData?.notes || "",
     implantLabel: caseData?.implantLabel || "",
@@ -458,35 +534,40 @@ function buildCloudUpdatePayload(caseData) {
 }
 
 async function syncPendingCases(localCases, remoteCases = []) {
-  const remoteIds = new Set(remoteCases.map((item) => String(item?.id || "")));
+  const remoteById = new Map(remoteCases.map((item) => [String(item?.id || ""), item]));
   const nextCases = [];
   const failures = [];
   let synced = 0;
 
   for (const caseData of localCases) {
-    if (!caseData?.id || caseData._cloud) {
+    if (!caseData?.id || !needsCaseSync(caseData)) {
       nextCases.push(caseData);
       continue;
     }
     try {
       let createResult = null;
-      if (!remoteIds.has(String(caseData.id))) {
+      const remoteCase = remoteById.get(String(caseData.id));
+      if (!caseData._cloud && !remoteCase) {
         createResult = await apiCreateCase(buildCloudCreatePayload(caseData));
-        remoteIds.add(String(caseData.id));
+        remoteById.set(String(caseData.id), createResult);
       }
-      if (
-        caseData.operationDate || caseData.actualImplantLabel ||
+      if (caseData._cloud) {
+        await apiUpdateCase(caseData.id, caseData._pendingEdit);
+      } else if (
+        !createResult || caseData.operationDate || caseData.actualImplantLabel ||
         caseData.actualSizeNum != null || caseData.postOpHka != null ||
         caseData.postOpNotes || caseData.postOpPhotos?.length ||
         caseData.prePhotos?.length
       ) {
         await apiUpdateCase(caseData.id, buildCloudUpdatePayload(caseData));
       }
+      const snapshotUrl = createResult?.snapshotUrl || remoteCase?.snapshotUrl || caseData.snapshotUrl || null;
       nextCases.push({
         ...caseData,
+        _pendingEdit: undefined,
         _cloud: true,
-        snapshotUrl: createResult?.snapshotUrl || caseData.snapshotUrl || null,
-        snapshot: createResult?.snapshotUrl || caseData.snapshotUrl || caseData.snapshot,
+        snapshotUrl,
+        snapshot: snapshotUrl || caseData.snapshot,
       });
       synced += 1;
     } catch (error) {
@@ -514,6 +595,12 @@ function mapCloudCase(raw) {
   return {
     id: raw.id,
     patientName: raw.patientName || "",
+    patientRecordId: raw.patientRecordId || "",
+    operativeSide: raw.operativeSide || "",
+    plannedOperationDate: raw.plannedOperationDate || "",
+    preOpUpdatedAt: raw.preOpUpdatedAt || "",
+    prePhotosUpdatedAt: raw.prePhotosUpdatedAt || "",
+    postOpPhotosUpdatedAt: raw.postOpPhotosUpdatedAt || "",
     procedure: raw.procedure || "",
     notes: raw.notes || "",
     imageName: raw.imageName || "",
@@ -573,6 +660,7 @@ function timeAgo(isoString) {
 // ─── Image Preview Lightbox ───────────────────────────────────────────────────
 
 function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplaceSnapshot }) {
+  const [photoFeedback, setPhotoFeedback] = useState(null);
   const [src, setSrc] = useState(initialSrc);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -707,18 +795,26 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
     }
   };
 
-  // replace photo
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleFileChange = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !onReplaceSnapshot) return;
+    setPhotoFeedback(null);
     const reader = new FileReader();
-    reader.onload = (ev) => {
-      const dataUrl = ev.target.result;
-      setSrc(dataUrl);
+    reader.onload = () => {
+      if (typeof reader.result !== "string" || !reader.result.startsWith("data:image/")) {
+        setPhotoFeedback({ error: true, text: "Pilih file gambar yang valid." });
+        return;
+      }
+      if (!onReplaceSnapshot(reader.result)) {
+        setPhotoFeedback({ error: true, text: "Foto belum tersimpan. Periksa ruang penyimpanan." });
+        return;
+      }
+      setSrc(reader.result);
       resetView();
-      if (onReplaceSnapshot) onReplaceSnapshot(dataUrl);
+      setPhotoFeedback({ error: false, text: "Foto utama tersimpan di perangkat ini." });
     };
-    reader.onerror = () => e.target && (e.target.value = "");
+    reader.onerror = () => setPhotoFeedback({ error: true, text: "File gambar gagal dibaca." });
     reader.readAsDataURL(file);
   };
 
@@ -739,6 +835,9 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
         exit={{ scale: 0.92, opacity: 0 }}
         transition={{ type: "spring", damping: 22, stiffness: 280 }}
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pratinjau foto kasus"
         className="relative flex min-h-0 flex-col overflow-hidden rounded-2xl shadow-2xl"
         style={{ background: "#0f172a", border: "1.5px solid rgba(56,189,248,0.2)", width: "min(96vw,1200px)", height: "min(92dvh,900px)" }}
       >
@@ -752,7 +851,7 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
           <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-black text-sky-300 tabular-nums">
             {pct}%
           </span>
-          <button onClick={onClose} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white transition-colors">
+          <button type="button" onClick={onClose} aria-label="Tutup pratinjau foto" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white transition-colors">
             <XIcon className="h-4 w-4" />
           </button>
         </div>
@@ -807,22 +906,22 @@ function ImagePreviewLightbox({ src: initialSrc, patientName, onClose, onReplace
             </button>
           </div>
 
-          {/* ganti foto */}
-          <div className="flex items-center gap-1.5">
+          {onReplaceSnapshot && <div className="flex items-center gap-1.5">
             <span className="hidden text-[9px] text-slate-500 sm:block">Scroll / pinch untuk zoom · drag untuk geser</span>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex h-9 items-center gap-1.5 rounded-lg px-3 text-[10px] font-black text-white transition-all hover:opacity-90"
               style={{ background: "linear-gradient(135deg,#0ea5e9,#0369a1)" }}
-              title="Ganti foto snapshot"
+              title="Ganti foto utama"
             >
               <ImageIcon className="h-3.5 w-3.5" />
-              Ganti Foto
+              Ganti foto utama
             </button>
             <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
-          </div>
+          </div>}
         </div>
+        {photoFeedback && <p role={photoFeedback.error ? "alert" : "status"} className={`px-4 pb-3 text-xs ${photoFeedback.error ? "text-red-300" : "text-emerald-300"}`}>{photoFeedback.text}</p>}
       </motion.div>
     </motion.div>,
     document.body,
@@ -897,10 +996,24 @@ function CaseMatchBadge({ caseData, compact = false }) {
   );
 }
 
-function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
+function CaseCard({ c, onSelect, onDelete, onRetrySync, syncBusy, syncActive, selected, onUpdateSnapshot }) {
   const [showPreview, setShowPreview] = useState(false);
   const hkaList = c.hkaSummary || [];
   const thumbnail = snapshotSrc(c.snapshot || c.snapshotUrl || null);
+  const syncStatus = onRetrySync && (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 text-[10px] text-amber-200">
+      <span role="status">{syncActive ? "Menyinkronkan kasus…" : "Menunggu sinkronisasi"}</span>
+      <button
+        type="button"
+        aria-label={`Sinkronkan kasus ${c.patientName || "pasien"}`}
+        disabled={syncBusy}
+        onClick={() => onRetrySync(c.id)}
+        className="min-h-8 rounded-md px-2 font-bold underline disabled:opacity-50"
+      >
+        Coba lagi
+      </button>
+    </div>
+  );
 
   return (
     <>
@@ -915,7 +1028,7 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
         }`}
       >
         <button type="button" onClick={() => onSelect(c)} aria-label={`Pilih kasus ${c.patientName || "pasien"}`} className={`grid h-5 w-5 place-items-center rounded border text-[10px] ${selected ? "border-violet-400 bg-violet-600 text-white" : "border-slate-600 text-transparent"}`}>✓</button>
-        <button type="button" onClick={() => thumbnail ? setShowPreview(true) : onSelect(c)} className="h-12 min-w-0 overflow-hidden rounded bg-slate-950" aria-label="Preview X-ray">
+        <button type="button" onClick={() => thumbnail ? setShowPreview(true) : onSelect(c)} className="h-12 min-w-0 overflow-hidden rounded bg-slate-950" aria-label="Pratinjau X-ray">
           {thumbnail ? <img src={thumbnail} alt="X-ray" className="h-full w-full object-cover" /> : <Activity className="mx-auto h-full w-5 text-slate-600" />}
         </button>
         <button type="button" onClick={() => onSelect(c)} className="min-w-0 text-left">
@@ -930,6 +1043,7 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
         </div>
         <div><span className="block text-[9px] text-slate-300">{timeAgo(c.savedAt)}</span><small className="mt-1 block text-[8px] text-slate-500">{formatDate(c.savedAt).split(",")[0]}</small></div>
         <div className="flex min-w-0 items-center gap-1"><button type="button" onClick={() => onSelect(c)} className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-1.5 text-[8px] font-black text-slate-200 hover:border-violet-500 hover:text-white"><FolderOpen size={12} className="shrink-0" /><span className="truncate">Buka</span></button><button type="button" onClick={() => onDelete(c.id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-slate-800 text-slate-500 hover:bg-red-500/15 hover:text-red-400" aria-label="Hapus kasus" title="Hapus kasus"><Trash2 size={12} /></button></div>
+        {syncStatus && <div className="col-span-full">{syncStatus}</div>}
       </motion.div>
       <motion.div
         layout
@@ -960,7 +1074,8 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
                   type="button"
                   onClick={(e) => { e.stopPropagation(); setShowPreview(true); }}
                   className={`absolute left-0 right-0 top-0 flex flex-col items-center justify-center gap-1 bg-slate-950/20 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 ${c.postOpPhotos?.length > 0 ? "bottom-[28px]" : "bottom-0"}`}
-                  title="Preview gambar"
+                  aria-label="Pratinjau X-ray"
+                  title="Pratinjau X-ray"
                 >
                   <div className="flex h-7 w-7 items-center justify-center rounded-full bg-sky-500/90 shadow-lg">
                     <ZoomIn className="h-3.5 w-3.5 text-white" />
@@ -970,7 +1085,7 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
             ) : (
               <div className={`flex flex-col items-center justify-center gap-1 ${c.postOpPhotos?.length > 0 ? "flex-1" : "h-full w-full"}`} style={{ minHeight: 60 }}>
                 <Activity className="h-6 w-6 text-slate-600" />
-                <span className="text-[7px] text-slate-600">No image</span>
+                <span className="text-[7px] text-slate-600">Tanpa foto</span>
               </div>
             )}
             {/* Post-op photo strip */}
@@ -1009,8 +1124,8 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
               </span>
               <div className="ml-auto flex shrink-0 items-center gap-1">
                 {c.postOpPhotos?.length > 0 && (
-                  <span className="rounded-full bg-teal-100 px-1.5 py-0.5 text-[7px] font-black text-teal-700">
-                    📸 {c.postOpPhotos.length}
+                  <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-1.5 py-0.5 text-[7px] font-black text-teal-700">
+                    <ImageIcon size={11} aria-hidden="true" /> {c.postOpPhotos.length} foto
                   </span>
                 )}
                 {c.actualImplantLabel && (
@@ -1068,12 +1183,14 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
               type="button"
               onClick={(e) => { e.stopPropagation(); onDelete(c.id); }}
               className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-800 text-slate-400 opacity-100 transition hover:bg-red-500/15 hover:text-red-400 sm:h-7 sm:w-7 sm:opacity-0 sm:group-hover:opacity-100"
+              aria-label="Hapus kasus"
               title="Hapus kasus"
             >
               <Trash2 className="h-3 w-3" />
             </button>
           </div>
         </div>
+        {syncStatus}
       </motion.div>
 
       {/* Lightbox preview */}
@@ -1093,8 +1210,12 @@ function CaseCard({ c, onSelect, onDelete, selected, onUpdateSnapshot }) {
 
 // ─── Save Form ────────────────────────────────────────────────────────────────
 
-function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
+function SaveForm({ currentSession, cases = [], onSave, onCancel, onOpenExisting }) {
   const [patientName, setPatientName] = useState("");
+  const [patientRecordId, setPatientRecordId] = useState("");
+  const [operativeSide, setOperativeSide] = useState(currentSession?.operativeSide || "");
+  const [plannedOperationDate, setPlannedOperationDate] = useState("");
+  const [duplicateReview, setDuplicateReview] = useState(false);
   const [nameFieldFocused, setNameFieldFocused] = useState(false);
   const [nameFieldHovered, setNameFieldHovered] = useState(false);
   const [procedure, setProcedure] = useState("Total Knee Arthroplasty (TKA)");
@@ -1124,6 +1245,41 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
         return exactDelta || new Date(b.savedAt || 0) - new Date(a.savedAt || 0);
       })
     : [];
+  const recordId = normalizePatientName(patientRecordId);
+  const possibleDuplicates = cases.filter((item) => {
+    const existingId = normalizePatientName(item.patientRecordId);
+    const sameIdentity = recordId && existingId
+      ? recordId === existingId
+      : normalizedName && normalizedName === normalizePatientName(item.patientName);
+    const sameProcedure = normalizePatientName(item.procedure) === normalizePatientName(procedure)
+      || (!/revision|revisi/i.test(item.procedure + procedure) && procType && procType === getProcType(item.procedure));
+    const existingSide = item.operativeSide || item.cupAssessment?.side || item.hkaSummary?.[0]?.side;
+    const existingDate = String(item.operationDate || item.plannedOperationDate || "").slice(0, 10);
+    return sameIdentity && sameProcedure &&
+      (!operativeSide || !["left", "right"].includes(existingSide) || operativeSide === existingSide) &&
+      (!plannedOperationDate || !existingDate || plannedOperationDate === existingDate);
+  });
+
+  useEffect(() => {
+    setDuplicateReview(false);
+  }, [patientName, patientRecordId, procedure, operativeSide, plannedOperationDate]);
+
+  function submitCase(force = false) {
+    if (possibleDuplicates.length && !force) {
+      setDuplicateReview(true);
+      return;
+    }
+    onSave({
+      patientName: patientName.trim(),
+      patientRecordId: patientRecordId.trim(),
+      procedure,
+      operativeSide,
+      plannedOperationDate,
+      notes: notes.trim(),
+      preOpSizes,
+    });
+  }
+
   const showDuplicateInfo = nameFieldFocused || nameFieldHovered;
   const procedureGroup = getCaseProcedureGroup(procedure);
   const suggestionGroups = [procedureGroup, ...["KNEE", "HIP", "LAINNYA"].filter((group) => group !== procedureGroup)]
@@ -1163,6 +1319,9 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
           exit={{ y: 30, opacity: 0, scale: 0.97 }}
           transition={{ type: "spring", damping: 26, stiffness: 300 }}
           onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-case-title"
           className="glass-panel flex w-full max-w-[480px] flex-col overflow-hidden rounded-2xl shadow-2xl sm:rounded-[24px]"
           style={{
             background: "var(--soft-raised-bg, #fff)",
@@ -1178,7 +1337,7 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
               <Download className="h-4 w-4 text-white" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-black" style={{ color: "var(--soft-text-hi)" }}>Simpan Kasus Baru</p>
+              <h2 id="new-case-title" className="text-[13px] font-black" style={{ color: "var(--soft-text-hi)" }}>Simpan Kasus Baru</h2>
               {stats.length > 0 && (
                 <p className="text-[9px] opacity-50 truncate" style={{ color: "var(--soft-text)" }}>{stats.join(" · ")}</p>
               )}
@@ -1294,6 +1453,27 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
                   <option>Lainnya</option>
                 </select>
               </label>
+              <label className="flex flex-col gap-1 text-xs">
+                ID pasien (opsional)
+                <input value={patientRecordId} onChange={(event) => setPatientRecordId(event.target.value)}
+                  maxLength={80} className="min-h-10 rounded-xl border border-slate-500 px-2.5 text-base sm:text-xs"
+                  style={{ background: "var(--soft-inset-bg)", color: "var(--soft-text-hi)" }} />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                Sisi operasi
+                <select value={operativeSide} onChange={(event) => setOperativeSide(event.target.value)}
+                  className="min-h-10 rounded-xl border border-slate-500 px-2.5 text-base sm:text-xs"
+                  style={{ background: "var(--soft-inset-bg)", color: "var(--soft-text-hi)" }}>
+                  <option value="">Belum ditentukan</option><option value="left">Kiri</option><option value="right">Kanan</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                Rencana tanggal operasi
+                <input type="date" value={plannedOperationDate} onChange={(event) => setPlannedOperationDate(event.target.value)}
+                  className="min-h-10 rounded-xl border border-slate-500 px-2.5 text-base sm:text-xs"
+                  style={{ background: "var(--soft-inset-bg)", color: "var(--soft-text-hi)" }} />
+              </label>
+
             </div>
 
             {/* Canvas implant chips */}
@@ -1399,6 +1579,19 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
           </div>
 
           {/* Footer buttons */}
+          {duplicateReview && possibleDuplicates.length > 0 && (
+            <section aria-label="Kemungkinan duplikat" className="max-h-44 shrink-0 overflow-y-auto border-t border-amber-500/40 bg-amber-950 px-4 py-3 text-amber-100">
+              <h3 className="text-xs font-bold">Kasus serupa sudah ada</h3>
+              <ul className="mt-2 space-y-1.5">
+                {possibleDuplicates.slice(0, 5).map((item) => (
+                  <li key={item.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span>{item.patientName} · {item.procedure}</span>
+                    <button type="button" onClick={() => onOpenExisting(item.id)} className="min-h-9 shrink-0 rounded-md border border-amber-300/50 px-2 font-semibold">Buka kasus</button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="flex shrink-0 gap-2 border-t px-4 py-3 sm:gap-2.5 sm:px-5 sm:py-4"
             style={{ borderColor: "var(--soft-border)", background: "var(--soft-inset-bg)" }}>
             <button
@@ -1411,12 +1604,12 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel }) {
             </button>
             <button
               type="button"
-              onClick={() => onSave({ patientName: patientName.trim(), procedure, notes: notes.trim(), preOpSizes })}
+              onClick={() => submitCase(duplicateReview)}
               disabled={!patientName.trim()}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-blue-600 py-2.5 text-xs font-black text-white shadow-lg shadow-blue-500/25 transition hover:bg-blue-500 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
-              Simpan Kasus
+              {duplicateReview ? "Tetap buat kasus baru" : "Simpan Kasus"}
             </button>
           </div>
         </motion.div>
@@ -1653,12 +1846,26 @@ function EditCaseModal({ isOpen, caseData, onSave, onClose, onMinimize }) {
 
 // ─── Case Detail Modal ─────────────────────────────────────────────────────────
 
-function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLoadAsLayer, onOpenInTemplating, onPreOpReport, onFullReport, onCompare, onLightbox, onDelete, onPrePhotosChange }) {
-  const [activeTab, setActiveTab] = useState("preop");
+function hasPostOpData(caseData) {
+  return Boolean(caseData && (
+    caseData.operationDate || caseData.actualImplantLabel ||
+    caseData.actualSizeNum != null || caseData.postOpHka != null ||
+    caseData.postOpNotes || caseData.postOpPhotos?.some(Boolean)
+  ));
+}
+
+function CaseDetailModal({ caseData, startTab, projectAvailable, onOpenProject, onLinkProject, onClose, onMinimize, onEdit, onPostOp, onRestorePostOp, onLoadAsLayer, onOpenInTemplating, onPreOpReport, onFullReport, onCompare, onLightbox, onDelete, onPrePhotosChange }) {
+  const [activeTab, setActiveTab] = useState(startTab);
+  const detailScrollRef = useRef(null);
+
+  useEffect(() => {
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0;
+  }, [activeTab, caseData?.id]);
   const [activeImage, setActiveImage] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [opening, setOpening] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [projectError, setProjectError] = useState("");
   const [prePhotoBusy, setPrePhotoBusy] = useState(false);
   // Save feedback shown INSIDE this modal — the global cloudError/syncOk
   // toasts render in the background list view, hidden behind this
@@ -1669,8 +1876,8 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
   // Compare tab: indices into `availableImages` ([preOp, ...postOp]) for
   // each side of the 2-up view — was hardcoded to preOp vs postOp[0] with
   // no way to pick among several uploaded photos.
-  const [compareSlotA, setCompareSlotA] = useState(0);
-  const [compareSlotB, setCompareSlotB] = useState(1);
+  const [selectedCompareA, setCompareSlotA] = useState(null);
+  const [selectedCompareB, setCompareSlotB] = useState(null);
   const [compareFullscreen, setCompareFullscreen] = useState(false);
   // Independent zoom/pan per pane — zooming into one X-ray to check detail
   // shouldn't also zoom the other one; each side keeps its own view.
@@ -1682,13 +1889,14 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
   const compareDragRefs = useRef([null, null]);
 
   useEffect(() => {
-    setActiveTab("preop");
+    setActiveTab(startTab);
     setActiveImage(0);
-    setCompareSlotA(0);
-    setCompareSlotB(1);
+    setCompareSlotA(null);
+    setCompareSlotB(null);
     setCompareFullscreen(false);
     setPrePhotoStatus(null);
-  }, [caseData?.id]);
+    setProjectError("");
+  }, [caseData?.id, startTab]);
 
   // Reset both panes' zoom whenever the fullscreen compare opens or either
   // slot changes — a stale zoom/pan from the previous pair would be
@@ -1698,21 +1906,21 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
       { scale: 1, x: 0, y: 0 },
       { scale: 1, x: 0, y: 0 },
     ]);
-  }, [compareFullscreen, compareSlotA, compareSlotB]);
+  }, [compareFullscreen, selectedCompareA, selectedCompareB]);
 
   if (!caseData) return null;
 
   const preOpSrc = snapshotSrc(caseData.snapshot || caseData.snapshotUrl || null);
   const prePhotoSources = (caseData.prePhotos || []).map(snapshotSrc).filter(Boolean);
   const postOpSources = (caseData.postOpPhotos || []).map(snapshotSrc).filter(Boolean);
-  const hasPostOp = Boolean(caseData.actualImplantLabel || caseData.actualSizeNum != null || postOpSources.length);
+  const hasPostOp = hasPostOpData(caseData);
   const sizeMatch = getCaseSizeMatch(caseData);
   const components = (caseData.implantLabel || "")
     .split(" · ")
     .map((item) => item.trim())
     .filter(Boolean);
-  const anatomySide = caseData.cupAssessment?.side || caseData.hkaSummary?.[0]?.side || "-";
-  const patientId = String(caseData.id || "-").replace(/^case-/, "").slice(0, 18);
+  const anatomySide = caseData.operativeSide || caseData.cupAssessment?.side || caseData.hkaSummary?.[0]?.side || "-";
+  const patientId = caseData.patientRecordId || "—";
   // Labeled alongside src (not just index position) so labels stay correct
   // even when preOpSrc is missing and filter(Boolean) below drops it.
   const imageOptions = [
@@ -1723,8 +1931,25 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
   const availableImages = imageOptions.map((item) => item.src);
   const preGroupCount = (preOpSrc ? 1 : 0) + prePhotoSources.length;
   const shownImage = availableImages[Math.min(activeImage, Math.max(availableImages.length - 1, 0))] || null;
-  const selectedPostIndex = Math.max(0, Math.min(activeImage - preGroupCount, Math.max(postOpSources.length - 1, 0)));
-  const displayImage = activeTab === "postop" ? postOpSources[selectedPostIndex] || null : activeTab === "preop" ? (shownImage && activeImage < preGroupCount ? shownImage : preOpSrc) : shownImage;
+  const compareSlotA = selectedCompareA ?? 0;
+  const compareSlotB = selectedCompareB ??
+    (preGroupCount > 0 && postOpSources.length > 0 ? preGroupCount : 1);
+  const isPostTab = activeTab === "postop";
+  const firstImageInTab = isPostTab ? preGroupCount : 0;
+  const lastImageInTab = isPostTab ? availableImages.length : preGroupCount;
+  const activeImageInTab = activeImage >= firstImageInTab && activeImage < lastImageInTab
+    ? activeImage : firstImageInTab;
+  const displayImage = activeTab === "preop" || isPostTab
+    ? (firstImageInTab < lastImageInTab ? availableImages[activeImageInTab] : null)
+    : shownImage;
+  const operationDay = String(caseData.operationDate || "").slice(0, 10);
+  const operationDateLabel = /^\d{4}-\d{2}-\d{2}$/.test(operationDay)
+    ? new Date(`${operationDay}T00:00:00Z`).toLocaleDateString("id-ID", {
+      day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+    })
+    : null;
+  const actualComponents = String(caseData.actualImplantLabel || "").split(" · ").filter(Boolean);
+  const postOpNotes = richTextToPlainText(caseData.postOpNotes);
 
   const readPrePhotoAsDataUrl = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1764,16 +1989,25 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
       const next = [...(caseData.prePhotos || []), ...compressed].slice(0, 10);
       const result = await onPrePhotosChange?.(caseData.id, next);
       reportPrePhotoResult(result);
+    } catch {
+      setPrePhotoStatus({ type: "error", message: "Gagal menambahkan foto Pre-Op." });
     } finally {
       setPrePhotoBusy(false);
     }
   }
 
   async function handleRemovePrePhoto(idx) {
+    if (prePhotoBusy) return;
     const next = (caseData.prePhotos || []).filter((_, i) => i !== idx);
+    setPrePhotoBusy(true);
     setPrePhotoStatus(null);
-    const result = await onPrePhotosChange?.(caseData.id, next);
-    reportPrePhotoResult(result);
+    try {
+      reportPrePhotoResult(await onPrePhotosChange?.(caseData.id, next));
+    } catch {
+      setPrePhotoStatus({ type: "error", message: "Gagal menyimpan perubahan foto." });
+    } finally {
+      setPrePhotoBusy(false);
+    }
   }
 
   function reportPrePhotoResult(result) {
@@ -1798,32 +2032,58 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
   }
 
   async function exportXray() {
-    const source = displayImage || preOpSrc;
-    if (!source) return;
+    if (!displayImage || exporting) return;
+    setActionError("");
     setExporting(true);
+    let objectUrl;
     try {
-      let href = source;
-      let extension = source.startsWith("data:image/png") ? "png" : "jpg";
-      if (!source.startsWith("data:")) {
-        const proxyUrl = source.startsWith("http")
-          ? `/api/google-drive-image?src=${encodeURIComponent(source)}`
-          : source;
-        const response = await fetch(proxyUrl);
+      let mimeType = displayImage.match(/^data:([^;,]+)/)?.[1];
+      if (!mimeType) {
+        const response = await fetch(displayImage);
+        if (!response.ok) throw new Error("Gambar gagal diunduh. Coba buka kembali fotonya.");
         const blob = await response.blob();
-        href = URL.createObjectURL(blob);
-        extension = blob.type.includes("png") ? "png" : "jpg";
+        mimeType = blob.type;
+        if (mimeType.startsWith("image/") && blob.size) objectUrl = URL.createObjectURL(blob);
       }
+      const extensions = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+      const extension = extensions[mimeType];
+      const href = objectUrl || (displayImage.startsWith("data:") ? displayImage : null);
+      if (!href || !extension) throw new Error("Format gambar tidak dapat diunduh.");
       const anchor = document.createElement("a");
       anchor.href = href;
       anchor.download = `${(caseData.patientName || "xray").replace(/[^a-zA-Z0-9]/g, "-")}-xray.${extension}`;
       anchor.click();
-      if (!source.startsWith("data:")) setTimeout(() => URL.revokeObjectURL(href), 1500);
+    } catch (error) {
+      setActionError(error.message || "Gambar gagal diunduh.");
     } finally {
+      if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
       setExporting(false);
     }
   }
 
+  const caseHistory = [
+    { label: "Kasus dibuat", date: caseData.savedAt },
+    { label: "Data Pre-Op diperbarui", date: caseData.preOpUpdatedAt },
+    { label: "Data Post-Op diperbarui", date: hasPostOp ? caseData.postOpUpdatedAt : null },
+    { label: "Foto Pre-Op diperbarui", date: caseData.prePhotosUpdatedAt },
+    { label: "Foto Post-Op diperbarui", date: caseData.postOpPhotosUpdatedAt },
+  ].filter(({ date }) => date && Number.isFinite(Date.parse(date)))
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+
+  async function runProjectAction(action) {
+    setProjectError("");
+    setOpening(true);
+    try {
+      await action();
+    } catch (error) {
+      setProjectError(error.message || "Proyek kasus belum dapat dibuka.");
+    } finally {
+      setOpening(false);
+    }
+  }
+
   const tabItems = [
+    { id: "overview", label: "Ringkasan" },
     { id: "preop", label: "Pre-Op" },
     { id: "postop", label: "Post-Op" },
     { id: "compare", label: "Perbandingan" },
@@ -1832,9 +2092,9 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
   ];
 
   const InfoRow = ({ label, value }) => (
-    <div className="grid grid-cols-[76px_1fr] gap-2 py-1 text-[9px] sm:grid-cols-[92px_1fr] sm:gap-3 sm:py-1.5 sm:text-[11px]">
-      <span className="text-slate-400">{label}</span>
-      <strong className="break-words font-semibold text-slate-100">{value || "-"}</strong>
+    <div className="min-w-0">
+      <dt className="text-xs text-slate-400">{label}</dt>
+      <dd className="mt-1 break-words text-sm font-medium text-slate-100">{value ?? "—"}</dd>
     </div>
   );
 
@@ -2047,27 +2307,165 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
             <button type="button" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-md bg-slate-800 text-slate-300 hover:bg-red-500/20 hover:text-red-300 sm:h-9 sm:w-9 sm:rounded-lg" aria-label="Tutup"><X className="h-3.5 w-3.5 sm:h-4 sm:w-4" /></button>
           </header>
 
-          <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-slate-800 px-2 py-1.5 sm:px-5 sm:py-2" aria-label="Bagian detail kasus">
-            {tabItems.map((item) => <button key={item.id} type="button" onClick={() => setActiveTab(item.id)} className={`min-h-8 shrink-0 rounded-md border px-3 text-[9px] font-black transition sm:min-h-10 sm:px-4 sm:text-[10px] ${activeTab === item.id ? "border-violet-400 bg-violet-600 text-white" : "border-slate-700 bg-[#0c1727] text-slate-400 hover:text-white"}`}>{item.label}</button>)}
+          {onRestorePostOp && (
+            <div className="border-b border-slate-700 px-2 py-2 sm:px-5">
+              <button type="button" onClick={onRestorePostOp} className="min-h-10 rounded-md bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25">
+                Lanjutkan formulir Post-Op
+              </button>
+            </div>
+          )}
+
+          {(projectAvailable || onLinkProject) && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-700 px-2 py-2 sm:px-5">
+              {projectAvailable && (
+                <button type="button" disabled={opening} onClick={() => runProjectAction(onOpenProject)}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-md bg-violet-600 px-3 text-xs font-semibold text-white disabled:opacity-60"
+                  title="Lanjutkan edit layer dan pengukuran di perangkat ini">
+                  <FolderOpen size={15} aria-hidden="true" /> Buka proyek kasus
+                </button>
+              )}
+              {onLinkProject && (
+                <button type="button" disabled={opening} onClick={() => runProjectAction(onLinkProject)}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-slate-600 px-3 text-xs font-semibold text-slate-200 disabled:opacity-60"
+                  title="Simpan proyek yang aktif di perangkat ini">
+                  <Save size={15} aria-hidden="true" /> {projectAvailable ? "Perbarui proyek kasus" : "Tautkan kanvas ke kasus"}
+                </button>
+              )}
+              {projectError && <p role="alert" className="basis-full text-xs text-red-300">{projectError}</p>}
+            </div>
+          )}
+
+          <nav className="grid shrink-0 grid-cols-6 gap-1 border-b border-slate-800 px-2 py-1.5 sm:flex sm:px-5 sm:py-2" aria-label="Bagian detail kasus">
+            {tabItems.map((item) => (
+              <button key={item.id} type="button" onClick={() => setActiveTab(item.id)} aria-current={activeTab === item.id ? "true" : undefined}
+                className={`col-span-2 min-h-11 rounded-md border px-1.5 text-xs font-bold transition sm:px-4 ${activeTab === item.id ? "border-violet-400 bg-violet-600 text-white" : "border-slate-700 bg-[#0c1727] text-slate-300 hover:text-white"}`}>
+                {item.label}
+              </button>
+            ))}
           </nav>
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="grid min-h-full gap-2 p-2 sm:gap-3 sm:p-3 lg:grid-cols-[minmax(0,1fr)_310px] lg:p-4">
-              <main className="min-w-0 space-y-2 sm:space-y-3">
+          <div ref={detailScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+            <main className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-5">
+                {activeTab === "overview" && (
+                  <>
+                    <section className="rounded-lg border border-slate-700 bg-[#0b1727] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold">Data pasien dan prosedur</h3>
+                        <button type="button" onClick={() => onEdit(caseData.id)} className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-slate-600 px-3 text-xs font-semibold">
+                          <Pencil size={14} aria-hidden="true" /> Edit data
+                        </button>
+                      </div>
+                      <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                        <InfoRow label="ID pasien" value={patientId} />
+                        <InfoRow label="Umur" value={caseData.patientAge} />
+                        <InfoRow label="Jenis kelamin" value={caseData.gender} />
+                        <InfoRow label="Sisi" value={anatomySide === "left" ? "Kiri" : anatomySide === "right" ? "Kanan" : anatomySide} />
+                        <InfoRow label="Prosedur" value={caseData.procedure} />
+                        <InfoRow label="Tanggal templating" value={formatDate(caseData.savedAt)} />
+                        {caseData.plannedOperationDate && <InfoRow label="Rencana operasi" value={String(caseData.plannedOperationDate).slice(0, 10)} />}
+                        <InfoRow label="Status" value={hasPostOp ? "Post-Op" : "Pre-Op"} />
+                      </dl>
+                    </section>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <section className="rounded-lg border border-slate-700 bg-[#0b1727] p-4">
+                        <h3 className="text-sm font-bold">Rencana Pre-Op</h3>
+                        <p className="mt-1 break-words text-xs text-slate-300">{caseData.implantLabel || "Implan rencana belum diisi."}</p>
+                        <button type="button" onClick={() => setActiveTab("preop")} className="mt-2 min-h-10 text-xs font-semibold text-violet-300">Lihat Pre-Op</button>
+                      </section>
+                      <section className="rounded-lg border border-slate-700 bg-[#0b1727] p-4">
+                        <h3 className="text-sm font-bold">Hasil Post-Op</h3>
+                        <p className="mt-1 break-words text-xs text-slate-300">{caseData.actualImplantLabel || operationDateLabel || (hasPostOp ? "Hasil tersedia." : "Belum diisi.")}</p>
+                        <button type="button" onClick={() => hasPostOp ? setActiveTab("postop") : onPostOp(caseData)} className="mt-2 min-h-10 text-xs font-semibold text-emerald-300">
+                          {hasPostOp ? "Lihat Post-Op" : "Input Post-Op"}
+                        </button>
+                      </section>
+                    </div>
+                  </>
+                )}
+                {activeTab === "postop" && (
+                  <section className="rounded-lg border border-slate-700 bg-[#0b1727] p-3 sm:p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold">Hasil Post-Op</h3>
+                      <button
+                        type="button"
+                        onClick={() => onPostOp(caseData)}
+                        className="min-h-10 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                      >
+                        {hasPostOp ? "Edit Post-Op" : "Input Post-Op"}
+                      </button>
+                    </div>
+                    {hasPostOp && (
+                      <button type="button" onClick={() => setActiveTab("compare")} className="mt-2 inline-flex min-h-10 items-center gap-2 rounded-md border border-violet-400/40 px-3 text-xs font-semibold text-violet-200">
+                        <ArrowLeftRight size={14} aria-hidden="true" /> Bandingkan Pre-Op dan Post-Op
+                      </button>
+                    )}
+                    {hasPostOp ? (
+                      <>
+                        <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
+                          <div><dt className="text-slate-400">Tanggal operasi</dt><dd className="mt-1 font-semibold">{operationDateLabel || "Belum diisi"}</dd></div>
+                          <div><dt className="text-slate-400">HKA Post-Op</dt><dd className="mt-1 font-semibold">{caseData.postOpHka != null ? `${caseData.postOpHka}°` : "Belum diisi"}</dd></div>
+                          <div className="col-span-2">
+                            <dt className="text-slate-400">Implan aktual</dt>
+                            <dd className="mt-1 flex flex-wrap gap-1.5">
+                              {actualComponents.length ? actualComponents.map((label, index) => (
+                                <span key={index} className="rounded-md bg-slate-800 px-2 py-1.5 font-semibold">{label}</span>
+                              )) : caseData.actualSizeNum ?? "Belum diisi"}
+                            </dd>
+                          </div>
+                        </dl>
+                        {postOpNotes && <p className="mt-3 whitespace-pre-wrap break-words border-t border-slate-700 pt-3 text-xs text-slate-300">{postOpNotes}</p>}
+                      </>
+                    ) : <p className="mt-2 text-xs text-slate-400">Belum ada hasil Post-Op.</p>}
+                  </section>
+                )}
+                {activeTab === "compare" && (
+                  <section className="rounded-lg border border-slate-700 bg-[#0b1727] p-3 sm:p-4">
+                    <h3 className="text-sm font-bold">Rencana Pre-Op dan hasil Post-Op</h3>
+                    {sizeMatch ? (
+                      <>
+                        <p className="mt-1 text-xs text-slate-300">{sizeMatch.matchedCount} dari {sizeMatch.total} komponen sesuai</p>
+                        <table className="mt-3 w-full table-fixed border-collapse text-left text-xs">
+                          <thead className="text-slate-400">
+                            <tr><th scope="col" className="w-[34%] pb-2">Komponen</th><th scope="col">Pre-Op</th><th scope="col">Post-Op</th><th scope="col">Status</th></tr>
+                          </thead>
+                          <tbody>
+                            {sizeMatch.comparisons.map((item) => (
+                              <tr key={item.key} className="border-t border-slate-700 align-top">
+                                <th scope="row" className="break-words py-2 pr-2 font-medium">{item.label}</th>
+                                <td className="break-words py-2 pr-2 text-blue-300">{item.planned}</td>
+                                <td className="break-words py-2 pr-2">{item.actual}</td>
+                                <td className={`py-2 ${item.matched ? "text-emerald-300" : "text-amber-300"}`}>{item.matched ? "Sesuai" : "Berbeda"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </>
+                    ) : hasPostOp ? (
+                      <dl className="mt-3 grid grid-cols-2 gap-3">
+                        <InfoRow label="Rencana Pre-Op" value={caseData.implantLabel || caseData.preOpSizeNum || "Belum diisi"} />
+                        <InfoRow label="Hasil Post-Op" value={caseData.actualImplantLabel || caseData.actualSizeNum || "Belum diisi"} />
+                        {operationDateLabel && <InfoRow label="Tanggal operasi" value={operationDateLabel} />}
+                        {caseData.postOpHka != null && <InfoRow label="HKA Post-Op" value={`${caseData.postOpHka}°`} />}
+                      </dl>
+                    ) : <p className="mt-2 text-xs text-slate-400">Isi hasil Post-Op untuk membandingkan ukuran implan.</p>}
+                  </section>
+                )}
+                {activeTab !== "overview" && (
                 <section className="overflow-hidden rounded-lg border border-slate-700 bg-black">
                   {activeTab === "compare" && imageOptions.length >= 2 ? (
                     <div>
                       <div className="flex items-center gap-1.5 border-b border-slate-800 bg-[#08111f] p-1.5 sm:gap-2 sm:p-2">
-                        <div className="grid flex-1 grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2">
+                        <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 sm:gap-2">
                           {[
-                            { value: compareSlotA, setValue: setCompareSlotA, fallback: compareSlotB },
-                            { value: compareSlotB, setValue: setCompareSlotB, fallback: compareSlotA },
+                            { value: compareSlotA, setValue: setCompareSlotA },
+                            { value: compareSlotB, setValue: setCompareSlotB },
                           ].map((slot, slotIndex) => (
                             <select
                               key={slotIndex}
                               value={slot.value}
+                              aria-label={`Foto perbandingan ${slotIndex + 1}`}
                               onChange={(event) => slot.setValue(Number(event.target.value))}
-                              className="w-full rounded border border-slate-700 bg-[#101c2d] px-2 py-1.5 text-[10px] font-black text-slate-200"
+                              className="min-h-10 w-full min-w-0 rounded border border-slate-700 bg-[#101c2d] px-2 py-1.5 text-xs font-semibold text-slate-200"
                             >
                               {imageOptions.map((option, index) => (
                                 <option key={`${option.label}-${index}`} value={index}>
@@ -2081,21 +2479,22 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
                           type="button"
                           onClick={() => setCompareFullscreen(true)}
                           className="flex min-h-8 shrink-0 items-center gap-1 rounded border border-violet-600/40 bg-violet-600/15 px-2.5 text-[9px] font-black text-violet-300 hover:bg-violet-600/25 sm:min-h-9 sm:px-3"
+                          aria-label="Bandingkan dalam layar penuh"
                           title="Perbesar ke layar penuh"
                         >
                           <Maximize2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                           <span className="hidden sm:inline">Layar Penuh</span>
                         </button>
                       </div>
-                      <div className="grid grid-cols-1 divide-y divide-slate-700 sm:min-h-[400px] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                      <div className="grid grid-cols-2 divide-x divide-slate-700">
                         {[compareSlotA, compareSlotB].map((slotValue, slotIndex) => {
                           const option = imageOptions[slotValue] || imageOptions[slotIndex] || imageOptions[0];
                           return (
                             <button
                               key={slotIndex}
                               type="button"
-                              onClick={() => onLightbox(option.src, caseData.patientName, option.label.startsWith("Pre-Op") ? caseData.id : null)}
-                              className="relative min-h-[220px] overflow-hidden sm:min-h-0"
+                              onClick={() => onLightbox(option.src, caseData.patientName, option.label === "Pre-Op" ? caseData.id : null)}
+                              className="relative h-44 min-w-0 overflow-hidden sm:h-[400px]"
                             >
                               <img src={option.src} alt={option.label} className="h-full w-full object-contain" />
                               <span className={`absolute left-3 top-3 rounded-full px-3 py-1 text-[9px] font-black ${option.label.startsWith("Pre-Op") ? "bg-slate-950/80" : "bg-emerald-600/90"}`}>
@@ -2115,135 +2514,149 @@ function CaseDetailModal({ caseData, onClose, onMinimize, onEdit, onPostOp, onLo
                       </div>
                     </div>
                   ) : activeTab === "history" ? (
-                    <div className="grid min-h-[240px] place-items-center p-5 text-center sm:min-h-[320px] sm:p-8"><div><Clock className="mx-auto mb-2 h-5 w-5 text-violet-400 sm:mb-3 sm:h-6 sm:w-6" /><strong className="block text-xs sm:text-sm">Riwayat Kasus</strong><p className="mt-1.5 text-[9px] text-slate-400 sm:mt-2 sm:text-[11px]">Kasus dibuat atau terakhir diperbarui pada {formatDate(caseData.savedAt)}.</p></div></div>
+                    <div className="bg-[#0b1727] p-4 sm:p-5">
+                      <h3 className="text-base font-bold">Riwayat kasus</h3>
+                      <p className="mt-1 text-xs text-slate-400">Waktu pembaruan terakhir untuk setiap bagian yang tercatat.</p>
+                      <ol className="mt-4 space-y-2">
+                        {caseHistory.map(({ label, date }) => (
+                          <li key={label} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-700 px-3 py-2.5 text-xs">
+                            <span className="font-semibold">{label}</span>
+                            <time dateTime={date} className="text-slate-300">{formatDate(date)}</time>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
                   ) : activeTab === "report" ? (
-                    <div className="grid min-h-[240px] place-items-center p-5 text-center sm:min-h-[320px] sm:p-8"><div><FileText className="mx-auto mb-2 h-5 w-5 text-violet-400 sm:mb-3 sm:h-6 sm:w-6" /><strong className="block text-xs sm:text-sm">Laporan Templating</strong><p className="mt-1.5 text-[9px] text-slate-400 sm:mt-2 sm:text-[11px]">Gunakan Quick Actions untuk membuat laporan Pre-Op atau laporan lengkap.</p></div></div>
+                    <div className="space-y-3 bg-[#0b1727] p-4 sm:p-5">
+                      <h3 className="text-base font-bold">Laporan kasus</h3>
+                      <ActionButton icon={FileText} title="Laporan Pre-Op (PDF)" subtitle="Rencana dan pengukuran sebelum operasi" onClick={() => { onPreOpReport(caseData); onClose(); }} />
+                      <ActionButton icon={Download} title="Laporan Lengkap PDF" subtitle="Pre-Op, Post-Op, dan perbandingan" onClick={() => { onFullReport(caseData); onClose(); }} />
+                    </div>
                   ) : (
                     <div className="relative grid min-h-[240px] place-items-center sm:min-h-[440px]">
-                      {displayImage ? <button type="button" onClick={() => onLightbox(displayImage, caseData.patientName, activeTab === "preop" ? caseData.id : null)} className="absolute inset-0"><img src={displayImage} alt="Preview X-ray" className="h-full w-full object-contain" /></button> : <div className="text-center text-slate-600"><ImageIcon className="mx-auto mb-2" /><p className="text-xs">Belum ada gambar {activeTab === "postop" ? "Post-Op" : ""}</p></div>}
+                      {displayImage ? <button type="button" onClick={() => onLightbox(displayImage, caseData.patientName, activeTab === "preop" && preOpSrc && activeImageInTab === 0 ? caseData.id : null)} className="absolute inset-0"><img src={displayImage} alt="Preview X-ray" className="h-full w-full object-contain" /></button> : <div className="text-center text-slate-600"><ImageIcon className="mx-auto mb-2" /><p className="text-xs">Belum ada gambar {activeTab === "postop" ? "Post-Op" : ""}</p></div>}
                       <span className="absolute left-2 top-2 rounded-full border border-slate-600 bg-slate-950/80 px-2 py-0.5 text-[8px] font-black sm:left-3 sm:top-3 sm:px-3 sm:py-1 sm:text-[9px]">{activeTab === "postop" ? "Post-Op" : "Pre-Op"}</span>
-                      {displayImage && <button type="button" onClick={() => onLightbox(displayImage, caseData.patientName, activeTab === "preop" ? caseData.id : null)} className="absolute bottom-2 right-2 grid h-8 w-8 place-items-center rounded-md bg-slate-950/80 text-white sm:bottom-3 sm:right-3 sm:h-10 sm:w-10 sm:rounded-lg" aria-label="Perbesar gambar"><Maximize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" /></button>}
+                      {displayImage && <button type="button" onClick={() => onLightbox(displayImage, caseData.patientName, activeTab === "preop" && preOpSrc && activeImageInTab === 0 ? caseData.id : null)} className="absolute bottom-2 right-2 grid h-8 w-8 place-items-center rounded-md bg-slate-950/80 text-white sm:bottom-3 sm:right-3 sm:h-10 sm:w-10 sm:rounded-lg" aria-label="Perbesar gambar"><Maximize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" /></button>}
                     </div>
                   )}
-                  {availableImages.length > 0 && activeTab !== "history" && activeTab !== "report" && <div className="flex gap-1.5 overflow-x-auto border-t border-slate-800 bg-[#08111f] p-1.5 sm:gap-2 sm:p-2">{imageOptions.map((option, index) => <button key={`${option.label}-${index}`} type="button" onClick={() => { setActiveImage(index); setActiveTab(index < preGroupCount ? "preop" : "postop"); }} className={`relative h-11 w-12 shrink-0 overflow-hidden rounded border-2 sm:h-14 sm:w-16 ${activeImage === index ? "border-violet-500" : "border-slate-700"}`}><img src={option.src} alt={option.label} className="h-full w-full object-cover" /><span className="absolute inset-x-0 bottom-0 bg-black/75 py-0.5 text-[6px] font-black sm:text-[7px]">{option.label.replace("Post-Op ", "POST ").replace("Pre-Op Foto ", "PRE ").replace("Pre-Op", "PRE")}</span></button>)}</div>}
+                  {firstImageInTab < lastImageInTab && (activeTab === "preop" || isPostTab) && <div className="flex gap-1.5 overflow-x-auto border-t border-slate-800 bg-[#08111f] p-1.5 sm:gap-2 sm:p-2">{imageOptions.slice(firstImageInTab, lastImageInTab).map((option, offset) => {
+                    const index = firstImageInTab + offset;
+                    return <button key={option.label} type="button" aria-pressed={activeImageInTab === index} onClick={() => setActiveImage(index)} className={`relative h-11 w-12 shrink-0 overflow-hidden rounded border-2 sm:h-14 sm:w-16 ${activeImageInTab === index ? "border-violet-500" : "border-slate-700"}`}><img src={option.src} alt={option.label} className="h-full w-full object-cover" /><span className="absolute inset-x-0 bottom-0 bg-black/75 py-0.5 text-[6px] font-black sm:text-[7px]">{option.label.replace("Post-Op ", "POST ").replace("Pre-Op Foto ", "PRE ").replace("Pre-Op", "PRE")}</span></button>;
+                  })}</div>}
                 </section>
+                )}
 
-                <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2 sm:rounded-lg sm:p-3">
-                  <div className="mb-2 flex items-center justify-between sm:mb-3"><h3 className="text-[10px] font-black sm:text-xs">Hasil Templating (Pre-Op)</h3><button type="button" onClick={() => onEdit(caseData.id)} className="flex min-h-8 items-center gap-1 rounded-md border border-slate-600 px-2.5 text-[8px] font-black text-slate-300 sm:min-h-9 sm:px-3 sm:text-[9px]"><Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" /> Edit</button></div>
-                  <div className="grid grid-cols-2 gap-1.5 sm:gap-2 xl:grid-cols-4">{(components.length ? components : ["Belum ada implant"]).slice(0, 4).map((component, index) => <div key={`${component}-${index}`} className="min-w-0 rounded-md border border-slate-700 bg-[#101c2d] p-2 sm:p-3"><small className="text-[7px] uppercase text-slate-500 sm:text-[8px]">Komponen {index + 1}</small><strong className="mt-0.5 block break-words text-[10px] text-slate-100 sm:mt-1 sm:text-xs">{component}</strong></div>)}{caseData.preOpSizeNum != null && <div className="rounded-md border border-violet-500/30 bg-violet-500/10 p-2 sm:p-3"><small className="text-[7px] uppercase text-violet-300 sm:text-[8px]">Ukuran Primer</small><strong className="mt-0.5 block text-sm text-violet-300 sm:mt-1 sm:text-lg">{caseData.preOpSizeNum}</strong></div>}</div>
-                </section>
+                {activeTab === "preop" && (
+                  <>
+                    <section className="rounded-lg border border-slate-700 bg-[#0b1727] p-4">
+                      <h3 className="text-sm font-bold">Data templating</h3>
+                      <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        <InfoRow label="Gambar sumber" value={caseData.imageName || "—"} />
+                        <InfoRow label="Pengukuran" value={caseData.measurementCount ?? 0} />
+                        <InfoRow label="Template" value={caseData.templateCount ?? 0} />
+                      </dl>
+                      {Array.isArray(caseData.hkaSummary) && caseData.hkaSummary.length > 0 && (
+                        <ul aria-label="Ringkasan HKA Pre-Op" className="mt-3 space-y-1 border-t border-slate-700 pt-3 text-xs">
+                          {caseData.hkaSummary.map((item, index) => (
+                            <li key={index}>
+                              <span className="text-slate-400">{item?.side === "left" ? "Kiri · " : item?.side === "right" ? "Kanan · " : ""}</span>
+                              {item?.label || (Number.isFinite(item?.absoluteDeviation) ? `${item.absoluteDeviation}°` : "Belum lengkap")}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {caseData.cupAssessment && (
+                        <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-700 pt-3">
+                          <InfoRow label="Inklinasi cup" value={caseData.cupAssessment.inclination != null ? `${caseData.cupAssessment.inclination}°` : null} />
+                          <InfoRow label="Anteversi cup" value={caseData.cupAssessment.anteversion != null ? `${caseData.cupAssessment.anteversion}°` : null} />
+                        </dl>
+                      )}
+                    </section>
+                    <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2 sm:rounded-lg sm:p-3">
+                      <div className="mb-2 flex items-center justify-between sm:mb-3"><h3 className="text-[10px] font-black sm:text-xs">Hasil Templating (Pre-Op)</h3><button type="button" onClick={() => onEdit(caseData.id)} className="flex min-h-8 items-center gap-1 rounded-md border border-slate-600 px-2.5 text-[8px] font-black text-slate-300 sm:min-h-9 sm:px-3 sm:text-[9px]"><Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" /> Edit</button></div>
+                      <div className="grid grid-cols-2 gap-1.5 sm:gap-2 xl:grid-cols-4">{(components.length ? components : ["Belum ada implant"]).map((component, index) => <div key={`${component}-${index}`} className="min-w-0 rounded-md border border-slate-700 bg-[#101c2d] p-2 sm:p-3"><small className="text-[7px] uppercase text-slate-500 sm:text-[8px]">Komponen {index + 1}</small><strong className="mt-0.5 block break-words text-[10px] text-slate-100 sm:mt-1 sm:text-xs">{component}</strong></div>)}{caseData.preOpSizeNum != null && <div className="rounded-md border border-violet-500/30 bg-violet-500/10 p-2 sm:p-3"><small className="text-[7px] uppercase text-violet-300 sm:text-[8px]">Ukuran Primer</small><strong className="mt-0.5 block text-sm text-violet-300 sm:mt-1 sm:text-lg">{caseData.preOpSizeNum}</strong></div>}</div>
+                    </section>
 
-                <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2 sm:rounded-lg sm:p-3">
-                  <div className="mb-2 flex items-center justify-between sm:mb-3">
-                    <h3 className="flex items-center gap-1.5 text-[10px] font-black sm:text-xs">
-                      Foto Pre-Op Tambahan
-                      <span className="font-normal normal-case text-slate-500">({(caseData.prePhotos || []).length}/10)</span>
-                    </h3>
-                    <button type="button" onClick={() => prePhotoInputRef.current?.click()} disabled={prePhotoBusy || (caseData.prePhotos || []).length >= 10}
-                      className="flex min-h-8 items-center gap-1 rounded-md border border-violet-600/40 bg-violet-600/10 px-2.5 text-[8px] font-black text-violet-300 disabled:opacity-50 sm:min-h-9 sm:px-3 sm:text-[9px]">
-                      {prePhotoBusy ? <Loader2 className="h-2.5 w-2.5 animate-spin sm:h-3 sm:w-3" /> : <ImagePlus className="h-2.5 w-2.5 sm:h-3 sm:w-3" />}
-                      {prePhotoBusy ? "Menyimpan..." : "Tambah Foto"}
-                    </button>
-                    <input ref={prePhotoInputRef} type="file" accept="image/*" multiple className="hidden"
-                      onChange={(e) => { handleAddPrePhotos(e.target.files); e.target.value = ""; }} />
-                  </div>
-                  {prePhotoStatus?.type === "saved" && (
-                    <p className="mb-2 flex items-center gap-1.5 rounded-md border border-emerald-600/30 bg-emerald-600/10 px-2.5 py-1.5 text-[9px] font-black text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" /> Foto tersimpan.
-                    </p>
-                  )}
-                  {prePhotoStatus?.type === "error" && (
-                    <p role="alert" className="mb-2 flex items-center gap-1.5 rounded-md border border-red-600/30 bg-red-600/10 px-2.5 py-1.5 text-[9px] font-black text-red-300">
-                      <AlertCircle className="h-3 w-3 shrink-0" /> {prePhotoStatus.message}
-                    </p>
-                  )}
-                  {(caseData.prePhotos || []).length > 0 ? (
-                    <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                      {(caseData.prePhotos || []).map((photo, idx) => {
-                        const src = snapshotSrc(photo);
-                        return (
-                          <div key={idx} className="group relative aspect-square overflow-hidden rounded-md border border-slate-700 bg-[#101c2d]">
-                            <img src={src} alt={`Pre-Op Foto ${idx + 1}`} className="h-full w-full object-cover" />
-                            <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/40 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
-                              <button type="button" onClick={() => onLightbox(src, caseData.patientName, caseData.id)}
-                                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-slate-700 sm:h-6 sm:w-6">
-                                <ZoomIn className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
-                              </button>
-                              <button type="button" onClick={() => handleRemovePrePhoto(idx)}
-                                className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/90 text-white sm:h-6 sm:w-6">
-                                <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {(caseData.prePhotos || []).length < 10 && (
+                    <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2 sm:rounded-lg sm:p-3">
+                      <div className="mb-2 flex items-center justify-between sm:mb-3">
+                        <h3 className="flex items-center gap-1.5 text-[10px] font-black sm:text-xs">
+                          Foto Pre-Op Tambahan
+                          <span className="font-normal normal-case text-slate-500">({(caseData.prePhotos || []).length}/10)</span>
+                        </h3>
+                        <button type="button" onClick={() => prePhotoInputRef.current?.click()} disabled={prePhotoBusy || (caseData.prePhotos || []).length >= 10}
+                          className="flex min-h-8 items-center gap-1 rounded-md border border-violet-600/40 bg-violet-600/10 px-2.5 text-[8px] font-black text-violet-300 disabled:opacity-50 sm:min-h-9 sm:px-3 sm:text-[9px]">
+                          {prePhotoBusy ? <Loader2 className="h-2.5 w-2.5 animate-spin sm:h-3 sm:w-3" /> : <ImagePlus className="h-2.5 w-2.5 sm:h-3 sm:w-3" />}
+                          {prePhotoBusy ? "Menyimpan..." : "Tambah Foto"}
+                        </button>
+                        <input ref={prePhotoInputRef} type="file" accept="image/*" multiple className="hidden"
+                          onChange={(e) => { handleAddPrePhotos(e.target.files); e.target.value = ""; }} />
+                      </div>
+                      {prePhotoStatus?.type === "saved" && (
+                        <p className="mb-2 flex items-center gap-1.5 rounded-md border border-emerald-600/30 bg-emerald-600/10 px-2.5 py-1.5 text-[9px] font-black text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" /> Foto tersimpan.
+                        </p>
+                      )}
+                      {prePhotoStatus?.type === "error" && (
+                        <p role="alert" className="mb-2 flex items-center gap-1.5 rounded-md border border-red-600/30 bg-red-600/10 px-2.5 py-1.5 text-[9px] font-black text-red-300">
+                          <AlertCircle className="h-3 w-3 shrink-0" /> {prePhotoStatus.message}
+                        </p>
+                      )}
+                      {(caseData.prePhotos || []).length > 0 ? (
+                        <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+                          {(caseData.prePhotos || []).map((photo, idx) => {
+                            const src = snapshotSrc(photo);
+                            return (
+                              <div key={idx} className="group relative aspect-square overflow-hidden rounded-md border border-slate-700 bg-[#101c2d]">
+                                <img src={src} alt={`Pre-Op Foto ${idx + 1}`} className="h-full w-full object-cover" />
+                                <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/40 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
+                                  <button type="button" onClick={() => onLightbox(src, caseData.patientName, null)}
+                                    aria-label={`Perbesar foto tambahan Pre-Op ${idx + 1}`}
+                                    className="grid h-8 w-8 place-items-center rounded-full bg-white/90 text-slate-700">
+                                    <ZoomIn className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                  </button>
+                                  <button type="button" onClick={() => handleRemovePrePhoto(idx)}
+                                    aria-label={`Hapus foto tambahan Pre-Op ${idx + 1}`}
+                                    disabled={prePhotoBusy}
+                                    className="grid h-8 w-8 place-items-center rounded-full bg-red-500/90 text-white disabled:opacity-50">
+                                    <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {(caseData.prePhotos || []).length < 10 && (
+                            <button type="button" onClick={() => prePhotoInputRef.current?.click()} disabled={prePhotoBusy}
+                              className="flex aspect-square flex-col items-center justify-center gap-0.5 rounded-md border-2 border-dashed border-slate-700 bg-[#101c2d] text-slate-500 hover:bg-[#0f1a2a] disabled:opacity-50">
+                              {prePhotoBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
+                              <span className="text-[7px] font-bold">Tambah</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
                         <button type="button" onClick={() => prePhotoInputRef.current?.click()} disabled={prePhotoBusy}
-                          className="flex aspect-square flex-col items-center justify-center gap-0.5 rounded-md border-2 border-dashed border-slate-700 bg-[#101c2d] text-slate-500 hover:bg-[#0f1a2a] disabled:opacity-50">
-                          {prePhotoBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
-                          <span className="text-[7px] font-bold">Tambah</span>
+                          className="flex w-full flex-col items-center gap-1.5 rounded-md border-2 border-dashed border-slate-700 bg-[#101c2d] py-4 text-slate-500 hover:bg-[#0f1a2a] disabled:opacity-50">
+                          {prePhotoBusy ? <Loader2 className="h-6 w-6 animate-spin" /> : <ImagePlus className="h-6 w-6" />}
+                          <span className="text-[9px] font-bold">Tambahkan foto Pre-Op</span>
                         </button>
                       )}
-                    </div>
-                  ) : (
-                    <button type="button" onClick={() => prePhotoInputRef.current?.click()} disabled={prePhotoBusy}
-                      className="flex w-full flex-col items-center gap-1.5 rounded-md border-2 border-dashed border-slate-700 bg-[#101c2d] py-4 text-slate-500 hover:bg-[#0f1a2a] disabled:opacity-50">
-                      {prePhotoBusy ? <Loader2 className="h-6 w-6 animate-spin" /> : <ImagePlus className="h-6 w-6" />}
-                      <span className="text-[9px] font-bold">Tap untuk tambah foto pre-op lainnya</span>
-                    </button>
-                  )}
-                </section>
+                    </section>
 
-                <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2 sm:rounded-lg sm:p-3"><h3 className="mb-1.5 text-[10px] font-black sm:mb-2 sm:text-xs">Catatan</h3><p className="min-h-10 rounded-md border border-slate-700 bg-[#101c2d] p-2 text-[9px] leading-relaxed text-slate-400 sm:min-h-14 sm:p-3 sm:text-[10px]">{richTextToPlainText(caseData.notes) || "Belum ada catatan untuk kasus ini."}</p></section>
-              </main>
-
-              <aside className="space-y-2 sm:space-y-3">
-                <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2.5 sm:rounded-lg sm:p-4"><div className="mb-1.5 flex items-center justify-between sm:mb-2"><h3 className="text-xs font-black sm:text-sm">Informasi Pasien</h3><button type="button" onClick={() => onEdit(caseData.id)} className="flex min-h-8 items-center gap-1 rounded-md border border-slate-600 px-2.5 text-[8px] sm:min-h-9 sm:px-3 sm:text-[9px]"><Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" /> Edit</button></div><InfoRow label="Nama" value={caseData.patientName} /><InfoRow label="Umur" value={caseData.patientAge} /><InfoRow label="Jenis Kelamin" value={caseData.gender} /><InfoRow label="ID Pasien" value={patientId} /></section>
-                <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2.5 sm:rounded-lg sm:p-4"><div className="mb-1.5 flex items-center justify-between sm:mb-2"><h3 className="text-xs font-black sm:text-sm">Detail Prosedur</h3><button type="button" onClick={() => onEdit(caseData.id)} className="flex min-h-8 items-center gap-1 rounded-md border border-slate-600 px-2.5 text-[8px] sm:min-h-9 sm:px-3 sm:text-[9px]"><Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" /> Edit</button></div><InfoRow label="Prosedur" value={caseData.procedure} /><InfoRow label="Templating" value={formatDate(caseData.savedAt)} /><InfoRow label="Sisi" value={anatomySide === "left" ? "Left (L)" : anatomySide === "right" ? "Right (R)" : anatomySide} /><InfoRow label="Status" value={hasPostOp ? "Post-Op" : "Planning"} /></section>
-                {(hasPostOp || sizeMatch) && (
-                  <section className={`rounded-md border p-2.5 sm:rounded-lg sm:p-3 ${sizeMatch?.matched ? "border-emerald-500/35 bg-emerald-500/[0.06]" : sizeMatch ? "border-amber-500/35 bg-amber-500/[0.06]" : "border-slate-700 bg-[#0b1727]"}`}>
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <h3 className="text-[10px] font-black sm:text-xs">Kecocokan Pre-Op / Post-Op</h3>
-                      {sizeMatch && <span className={`rounded-full px-2 py-0.5 text-[8px] font-black ${sizeMatch.matched ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>
-                        {sizeMatch.matched ? "Sesuai" : `${sizeMatch.matchedCount}/${sizeMatch.total} sesuai`}
-                      </span>}
-                    </div>
-                    {sizeMatch ? (
-                      <div className="space-y-1.5">
-                        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_12px] gap-1.5 px-2 text-[7px] font-bold uppercase tracking-wide text-slate-500 sm:text-[8px]">
-                          <span>Komponen</span><span>Rencana</span><span>Aktual</span><span />
-                        </div>
-                        {sizeMatch.comparisons.map((item) => (
-                          <div key={item.key} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-1.5 rounded-md border border-slate-700/70 bg-slate-950/30 px-2 py-1.5 text-[8px] sm:text-[9px]">
-                            <span className="truncate text-slate-400">{item.label}</span>
-                            <span className="font-semibold text-blue-300">{item.planned}</span>
-                            <span className="font-semibold text-slate-100">{item.actual}</span>
-                            <span aria-label={item.matched ? "Sesuai" : "Berbeda"} className={item.matched ? "text-emerald-300" : "text-amber-300"}>{item.matched ? "✓" : "!"}</span>
-                          </div>
-                        ))}
-                        <p className="text-[8px] text-slate-500">Urutan nilai: rencana → aktual. Rentang, misalnya 2-3, cocok dengan aktual 2 atau 3.</p>
-                      </div>
-                    ) : (
-                      <p className="text-[9px] text-slate-400">Data Post-Op tersimpan. Belum ada komponen Pre-Op dan Post-Op yang dapat dibandingkan.</p>
-                    )}
-                  </section>
+                    <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2 sm:rounded-lg sm:p-3"><h3 className="mb-1.5 text-[10px] font-black sm:mb-2 sm:text-xs">Catatan</h3><p className="min-h-10 rounded-md border border-slate-700 bg-[#101c2d] p-2 text-[9px] leading-relaxed text-slate-400 sm:min-h-14 sm:p-3 sm:text-[10px]">{richTextToPlainText(caseData.notes) || "Belum ada catatan untuk kasus ini."}</p></section>
+                  </>
                 )}
-                <section className="rounded-md border border-slate-700 bg-[#0b1727] p-2.5 sm:rounded-lg sm:p-3"><h3 className="mb-2 text-xs font-black sm:mb-3 sm:text-sm">Quick Actions</h3><div className="space-y-1.5 sm:space-y-2">
+                <details key={caseData.id} className="rounded-lg border border-slate-700 bg-[#0b1727] px-4">
+                  <summary className="cursor-pointer py-3 text-sm font-semibold">Tindakan lainnya</summary>
+                  <div className="grid gap-2 pb-3 sm:grid-cols-2">
                   {actionError && <p role="alert" className="text-xs text-red-300">{actionError}</p>}
                   {onOpenInTemplating && <ActionButton icon={ImageIcon} title={opening ? "Memuat gambar..." : "Buka di Templating"} subtitle="Gunakan foto aktif" accent="primary" disabled={!displayImage || opening} onClick={openActiveImage} />}
-                  <ActionButton icon={ClipboardCheck} title={hasPostOp ? "Edit Data Post-Op" : "Input Data Post-Op"} subtitle="Tambahkan hasil post-operative" accent="success" onClick={() => onPostOp(caseData)} />
                   {onLoadAsLayer && displayImage && <ActionButton icon={Layers} title="Layer Perbandingan" subtitle="Tambahkan foto aktif sebagai overlay" onClick={() => { onLoadAsLayer(displayImage, `${caseData.patientName || "Kasus"} - Perbandingan`); onClose(); }} />}
-                  <ActionButton icon={ImageIcon} title="Ekspor X-Ray (Gambar)" subtitle="Simpan sebagai PNG/JPG" onClick={exportXray} disabled={!shownImage || exporting} />
-                  <ActionButton icon={FileText} title="Laporan Pre-Op (PDF)" subtitle="Generate laporan templating" onClick={() => { onPreOpReport(caseData); onClose(); }} />
-                  <ActionButton icon={Download} title="Laporan Lengkap PDF" subtitle="Pre-Op, Post-Op, dan perbandingan" onClick={() => { onFullReport(caseData); onClose(); }} />
-                  {onCompare && <ActionButton icon={BarChart2} title="Bandingkan Kasus" subtitle="Buka mode perbandingan" onClick={() => { onCompare(caseData); onClose(); }} />}
-                  {onDelete && <ActionButton icon={Trash2} title="Hapus Kasus" subtitle="Kasus akan dipindahkan ke trash" accent="danger" onClick={() => { onDelete(caseData); onClose(); }} />}
-                </div></section>
-              </aside>
-            </div>
+                  <ActionButton icon={Download} title="Unduh X-ray" subtitle="Simpan gambar yang sedang ditampilkan" onClick={exportXray} disabled={!displayImage || exporting} />
+                  {onCompare && <ActionButton icon={ArrowLeftRight} title="Bandingkan Kasus" subtitle="Buka mode perbandingan" onClick={() => { onCompare(caseData); onClose(); }} />}
+                  {onDelete && <ActionButton icon={Trash2} title="Hapus Kasus" subtitle="Buka konfirmasi penghapusan" accent="danger" onClick={() => onDelete(caseData)} />}
+                  </div>
+                </details>
+            </main>
           </div>
-
-          <footer className="flex shrink-0 items-center justify-between border-t border-slate-800 bg-[#0a1422] px-3 py-1.5 sm:px-4 sm:py-2"><strong className="text-[10px] sm:text-xs">ZakZav</strong><span className="hidden text-[9px] text-slate-500 sm:block">Plan Better. Treat Better.</span><button type="button" onClick={onClose} className="min-h-8 rounded-md border border-slate-700 bg-slate-800 px-4 text-[9px] font-black sm:min-h-9 sm:px-5 sm:text-[10px]">Tutup</button></footer>
         </motion.div>
       </motion.div>
     </AnimatePresence>,
@@ -2259,7 +2672,7 @@ export default function PatientCaseManager(props) {
   return <CaseAccessGate isOpen={props.isOpen} onClose={props.onClose}><PatientCaseManagerContent {...props} /></CaseAccessGate>;
 }
 
-function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLayer, onOpenInTemplating, onNavigate }) {
+function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLayer, onOpenInTemplating, onOpenProject, onNavigate }) {
   const [cases, setCases] = useState([]);
   const lastLocalEditRef = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -2274,6 +2687,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
   const [showIncompleteAlert, setShowIncompleteAlert] = useState(true);
   const [showSaveForm, setShowSaveForm] = useState(false);
   const [selectedCaseId, setSelectedCaseId] = useState(null);
+  const [linkedProjectId, setLinkedProjectId] = useState(null);
   const [caseDetailMinimized, setCaseDetailMinimized] = useState(false);
   const [editingCaseId, setEditingCaseId] = useState(null);
   const [editCaseMinimized, setEditCaseMinimized] = useState(false);
@@ -2287,6 +2701,9 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
   const [compareCases, setCompareCases] = useState(null);
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [retryCaseId, setRetryCaseId] = useState(null);
   const [fullReportCase, setFullReportCase] = useState(null);
   const [importMsg, setImportMsg] = useState(""); // "ok:N" | "err:msg" | ""
   const backupInputRef = useRef(null);
@@ -2296,7 +2713,12 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
     if (!isOpen) return undefined;
     const previousOverflow = document.body.style.overflow;
     const handleKeyDown = (event) => {
-      if (event.key === "Escape") onClose?.();
+      if (event.key !== "Escape") return;
+      if (deleteTarget) {
+        if (!deleting && !loading && !syncing) setDeleteTarget(null);
+        return;
+      }
+      onClose?.();
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", handleKeyDown);
@@ -2304,7 +2726,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, deleteTarget, deleting, loading, syncing]);
 
   useEffect(() => {
     if (!isOpen) { setCloudError(""); setSyncOk(false); return; }
@@ -2315,10 +2737,12 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
     if (Date.now() - lastLocalEditRef.current < 60_000) return;
 
     let cancelled = false;
+    const editAtStart = lastLocalEditRef.current;
     setLoading(true);
     void (async () => {
       try {
         const items = (await apiListCases()) || [];
+        if (cancelled || editAtStart !== lastLocalEditRef.current) return;
         let merged = mergeCloudAndLocalCases(cached, items.map(mapCloudCase));
         const result = await syncPendingCases(merged, items);
         merged = result.cases;
@@ -2326,6 +2750,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
           const refreshed = (await apiListCases()) || [];
           merged = mergeCloudAndLocalCases(merged, refreshed.map(mapCloudCase));
         }
+        if (cancelled || editAtStart !== lastLocalEditRef.current) return;
         if (result.failures.length > 0) {
           setCloudError(`${result.failures.length} kasus lokal belum berhasil disinkronkan: ${result.failures[0].error}`);
         } else if (result.synced > 0) {
@@ -2345,24 +2770,39 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
     return () => { cancelled = true; };
   }, [isOpen, hasCloud]);
 
+  useEffect(() => {
+    if (!selectedCaseId) return;
+    let cancelled = false;
+    readCaseProject(selectedCaseId).then((project) => {
+      if (!cancelled) setLinkedProjectId(project ? selectedCaseId : null);
+    }).catch(() => {
+      if (!cancelled) setLinkedProjectId(null);
+    });
+    return () => { cancelled = true; };
+  }, [selectedCaseId]);
+
   // Unique procedure labels for filter dropdown
   const procOptions = Array.from(new Set(cases.map(c => (c.procedure || "").split("(")[0].trim()).filter(Boolean)));
 
   // Cases that lack post-op data, grouped by days since templating
   const incompleteCases = cases.filter(c => !c.actualImplantLabel && !c.actualSizeNum);
-  const pendingCloudCases = cases.filter((item) => !item._cloud);
+  const pendingCloudCases = cases.filter(needsCaseSync);
   const incompleteSince7d = incompleteCases.filter(c => {
     const d = (Date.now() - new Date(c.savedAt).getTime()) / 86400000;
     return d >= 7;
   });
 
+  const q = search.trim().toLowerCase();
   const filtered = cases
     .filter((c) => {
-      const q = search.toLowerCase();
       const matchSearch = !q ||
         c.patientName?.toLowerCase().includes(q) ||
         c.procedure?.toLowerCase().includes(q) ||
-        c.imageName?.toLowerCase().includes(q);
+        c.imageName?.toLowerCase().includes(q) ||
+        String(c.patientRecordId || "").toLowerCase().includes(q) ||
+        String(c.plannedOperationDate || "").slice(0, 10).includes(q) ||
+        String(c.savedAt || "").slice(0, 10).includes(q) ||
+        String(c.operationDate || "").slice(0, 10).includes(q);
       const matchStatus =
         filterStatus === "all" ? true :
         filterStatus === "pending" ? (!c.actualImplantLabel && !c.actualSizeNum) :
@@ -2416,6 +2856,9 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       const caseData = {
         id: `case-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         patientName: formData.patientName || "Tanpa Nama",
+        patientRecordId: formData.patientRecordId,
+        operativeSide: formData.operativeSide,
+        plannedOperationDate: formData.plannedOperationDate,
         procedure: formData.procedure || "",
         notes: formData.notes || "",
         imageName: currentSession?.imageName || "",
@@ -2447,13 +2890,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
 
       if (hasCloud) {
         try {
-          const result = await apiCreateCase({
-            ...caseData,
-            snapshotDataUrl: snapshot,
-            cupAssessmentJson: caseData.cupAssessment ? JSON.stringify(caseData.cupAssessment) : "",
-            postOpPhotosJson: "[]",
-            prePhotosJson: "[]",
-          });
+          const result = await apiCreateCase(buildCloudCreatePayload(caseData));
           caseData.snapshotUrl = result.snapshotUrl || null;
           caseData.snapshot = caseData.snapshotUrl || snapshot;
           caseData._cloud = true;
@@ -2461,6 +2898,14 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
           setTimeout(() => setSyncOk(false), 3000);
         } catch (err) {
           setCloudError(err.message || "Gagal menyimpan ke cloud, tersimpan lokal.");
+        }
+      }
+
+      if (currentSession?.projectFn) {
+        try {
+          await saveCaseProject(caseData.id, await currentSession.projectFn());
+        } catch {
+          setCloudError("Kasus dibuat. Proyek belum tertaut. Gunakan Tautkan kanvas ke kasus untuk mencoba lagi.");
         }
       }
 
@@ -2475,68 +2920,82 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
     [cases, currentSession, hasCloud],
   );
 
-  const handleDelete = useCallback(
-    async (id) => {
-      setSyncing(true);
-      setCloudError("");
-      const targetCase = cases.find((c) => c.id === id);
-      if (hasCloud && targetCase?._cloud) {
-        try {
-          await apiDeleteCase(id);
-        } catch (err) {
-          setCloudError(err.message || "Gagal menghapus dari cloud.");
-          setSyncing(false);
-          return;
-        }
-      }
-      const updated = cases.filter((c) => c.id !== id);
+  function openDelete(caseData) {
+    setDeleteError("");
+    setDeleteTarget(caseData);
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget || deleting || syncing || loading) return;
+    setDeleting(true);
+    setDeleteError("");
+    const { id } = deleteTarget;
+    const targetCase = cases.find((item) => item.id === id);
+    try {
+      if (hasCloud && targetCase?._cloud) await apiDeleteCase(id);
+      lastLocalEditRef.current = Date.now();
+      const updated = cases.filter((item) => item.id !== id);
       setCases(updated);
-      saveCases(updated);
-      if (selectedCaseId === id) setSelectedCaseId(null);
-      setSyncing(false);
-    },
-    [cases, selectedCaseId, hasCloud],
-  );
+      void Promise.allSettled([removeCaseDraft(id), removeCaseProject(id)]);
+      if (!saveCases(updated)) {
+        setCloudError("Daftar kasus belum dapat diperbarui di penyimpanan browser.");
+      }
+      setSelectedCaseId((current) => current === id ? null : current);
+      setDeleteTarget(null);
+    } catch (error) {
+      setDeleteError(error.message || "Gagal menghapus kasus dari cloud.");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const handleUpdate = useCallback(
     async (id, updatedFields) => {
-      // Update local state immediately (optimistic)
-      const updated = cases.map((c) =>
-        c.id === id ? { ...c, ...updatedFields } : c
-      );
-      setCases(updated);
-      saveCases(updated);
-      setEditingCaseId(null);
-      lastLocalEditRef.current = Date.now();
+      const target = cases.find((item) => item.id === id);
+      if (!target) return;
 
-      // Sync to cloud if configured
-      if (hasCloud) {
-        try {
-          const targetCase = updated.find((item) => item.id === id);
-          if (targetCase?._cloud) {
-            await apiUpdateCase(id, updatedFields);
-          } else if (targetCase) {
-            await apiCreateCase(buildCloudCreatePayload(targetCase));
-            if (
-              targetCase.operationDate || targetCase.actualImplantLabel ||
-              targetCase.actualSizeNum != null || targetCase.postOpHka != null ||
-              targetCase.postOpNotes || targetCase.postOpPhotos?.length ||
-              targetCase.prePhotos?.length
-            ) {
-              await apiUpdateCase(id, buildCloudUpdatePayload(targetCase));
-            }
-            const cloudUpdated = updated.map((item) =>
-              item.id === id ? { ...item, _cloud: true } : item
-            );
-            setCases(cloudUpdated);
-            saveCases(cloudUpdated);
-          }
-          setSyncOk(true);
-          setTimeout(() => setSyncOk(false), 2500);
-        } catch (err) {
-          setCloudError(`Gagal update cloud: ${err.message}`);
-          setTimeout(() => setCloudError(""), 4000);
-        }
+      updatedFields = { ...updatedFields, preOpUpdatedAt: new Date().toISOString() };
+      const pendingEdit = hasCloud ? { ...target._pendingEdit, ...updatedFields } : undefined;
+      const edited = { ...target, ...updatedFields, _pendingEdit: pendingEdit };
+      const updated = cases.map((item) => item.id === id ? edited : item);
+      lastLocalEditRef.current = Date.now();
+      setCases(updated);
+      const cached = saveCases(updated);
+      setEditingCaseId(null);
+      setSyncOk(false);
+      setCloudError(cached ? "" : "Perubahan belum tersimpan di penyimpanan browser.");
+      if (!hasCloud) return;
+
+      setSyncing(true);
+      try {
+        const remoteCases = edited._cloud ? [] : (await apiListCases()) || [];
+        const result = await syncPendingCases([edited], remoteCases);
+        if (result.failures.length) throw new Error(result.failures[0].error);
+        const [syncedCase] = result.cases;
+        lastLocalEditRef.current = Date.now();
+        setCases((current) => {
+          const synced = current.map((item) => {
+            if (item.id !== id || item._pendingEdit !== pendingEdit) return item;
+            return {
+              ...item,
+              _cloud: true,
+              _pendingEdit: undefined,
+              snapshot: syncedCase.snapshot,
+              snapshotUrl: syncedCase.snapshotUrl,
+            };
+          });
+          saveCases(synced);
+          return synced;
+        });
+        setCloudError("");
+        setSyncOk(true);
+        setTimeout(() => setSyncOk(false), 2500);
+      } catch (error) {
+        setCloudError(cached
+          ? `Perubahan tersimpan di browser dan menunggu sinkronisasi. ${error.message}`
+          : `Perubahan masih di memori. Coba sinkronkan kembali. ${error.message}`);
+      } finally {
+        setSyncing(false);
       }
     },
     [cases, hasCloud],
@@ -2547,7 +3006,8 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       // Optimistic local update — jangan simpan dataURL ke localStorage
       // (terlalu besar, bisa corrupt), hanya Drive URLs (http/https) yang
       // di-persist. In-memory tetap punya dataURL untuk tampil sesi ini.
-      const updated = cases.map((c) => (c.id === id ? { ...c, prePhotos: nextPrePhotos } : c));
+      const prePhotosUpdatedAt = new Date().toISOString();
+      const updated = cases.map((c) => (c.id === id ? { ...c, prePhotos: nextPrePhotos, prePhotosUpdatedAt } : c));
       setCases(updated);
       saveCases(updated.map((c) => ({
         ...c,
@@ -2570,7 +3030,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         }
         setCases((prev) => {
           const next = prev.map((item) =>
-            item.id === id ? { ...item, prePhotos: savedPrePhotos, _cloud: true } : item
+            item.id === id ? { ...item, prePhotos: savedPrePhotos, prePhotosUpdatedAt: remote?.prePhotosUpdatedAt || prePhotosUpdatedAt, _cloud: true } : item
           );
           saveCases(next.map((c) => ({
             ...c,
@@ -2594,9 +3054,19 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
     [cases, hasCloud],
   );
 
+  function handleReplaceSnapshot(id, dataUrl) {
+    if (!cases.some((item) => item.id === id)) return false;
+    const updated = cases.map((item) => item.id === id
+      ? { ...item, snapshot: dataUrl, _localSnapshotOverride: true }
+      : item);
+    if (!saveCases(updated)) return false;
+    lastLocalEditRef.current = Date.now();
+    setCases(updated);
+    return true;
+  }
+
   function handleExportBackup() {
-    const slim = cases.map(({ snapshot, ...rest }) => rest);
-    const payload = { version: 1, exportedAt: new Date().toISOString(), cases: slim };
+    const payload = { version: 2, exportedAt: new Date().toISOString(), cases };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2615,7 +3085,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         : Array.isArray(parsed?.cases)
         ? parsed.cases
         : null;
-      if (!incoming) throw new Error("Format file tidak valid.");
+      if (!incoming || !incoming.every(isBackupCase)) throw new Error("Format data kasus tidak valid.");
       const existingIds = new Set(cases.map((c) => c.id));
       const seenIncomingIds = new Set();
       const newCases = incoming.filter((c) => {
@@ -2623,9 +3093,11 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         seenIncomingIds.add(c.id);
         return true;
       });
-      const merged = [...newCases, ...cases].slice(0, 200);
+      const merged = [...newCases.map((item) => ({ ...item, _restoredBackup: true })), ...cases];
+      if (merged.length > 200) throw new Error("Daftar kasus melebihi batas 200 kasus.");
+      if (!saveCases(merged)) throw new Error("Penyimpanan browser penuh. Backup belum dipulihkan.");
+      lastLocalEditRef.current = Date.now();
       setCases(merged);
-      saveCases(merged);
       setImportMsg(`ok:${newCases.length}`);
     } catch (e) {
       setImportMsg(`err:${e.message || "Gagal membaca file"}`);
@@ -2646,20 +3118,27 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
   useEffect(() => { setEditCaseMinimized(false); }, [editingCaseId]);
   useEffect(() => { setPostOpMinimized(false); }, [postOpCase?.id]);
 
-  const handleRefresh = useCallback(() => {
-    if (!hasCloud || loading) return;
+  const handleRefresh = useCallback((caseId = null) => {
+    if (!hasCloud || loading || syncing || deleting) return;
+    const editAtStart = lastLocalEditRef.current;
     setLoading(true);
+    setRetryCaseId(caseId);
     setCloudError("");
     apiListCases()
       .then(async (items) => {
+        if (editAtStart !== lastLocalEditRef.current) return;
         const remoteItems = items || [];
         let merged = mergeCloudAndLocalCases(cases, remoteItems.map(mapCloudCase));
-        const result = await syncPendingCases(merged, remoteItems);
-        merged = result.cases;
+        const candidates = caseId ? merged.filter((item) => item.id === caseId) : merged;
+        const result = await syncPendingCases(candidates, remoteItems);
+        merged = caseId
+          ? merged.map((item) => item.id === caseId ? result.cases[0] || item : item)
+          : result.cases;
         if (result.synced > 0) {
           const refreshed = (await apiListCases()) || [];
           merged = mergeCloudAndLocalCases(merged, refreshed.map(mapCloudCase));
         }
+        if (editAtStart !== lastLocalEditRef.current) return;
         setCases(merged);
         saveCases(merged);
         if (result.failures.length) {
@@ -2669,8 +3148,11 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         setTimeout(() => setSyncOk(false), 2500);
       })
       .catch((error) => setCloudError(error.message || "Gagal memuat data dari cloud."))
-      .finally(() => setLoading(false));
-  }, [cases, hasCloud, loading]);
+      .finally(() => {
+        setLoading(false);
+        setRetryCaseId(null);
+      });
+  }, [cases, hasCloud, loading, syncing, deleting]);
 
   if (typeof document === "undefined") return null;
 
@@ -2706,9 +3188,9 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 <button type="button" aria-label="Template" title="Template" disabled={!onNavigate} onClick={() => onNavigate?.("templates")} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40 2xl:justify-start 2xl:px-3 2xl:text-xs"><LayoutTemplate size={17} />Template</button>
                 <button type="button" aria-label="Pengukuran" title="Pengukuran" disabled={!onNavigate} onClick={() => onNavigate?.("measurements")} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40 2xl:justify-start 2xl:px-3 2xl:text-xs"><Activity size={17} />Pengukuran</button>
                 <button type="button" aria-label="Implant Library" title="Implant Library" disabled={!onNavigate} onClick={() => onNavigate?.("implants")} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40 2xl:justify-start 2xl:px-3 2xl:text-xs"><Layers size={17} />Implant Library</button>
-                <button type="button" aria-label="Compare" title="Compare" disabled={cases.length < 2} onClick={openCompareCases} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35 2xl:justify-start 2xl:px-3 2xl:text-xs"><ClipboardCheck size={17} />Compare</button>
+                <button type="button" aria-label="Bandingkan kasus" title="Bandingkan kasus" disabled={cases.length < 2} onClick={openCompareCases} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35 2xl:justify-start 2xl:px-3 2xl:text-xs"><ArrowLeftRight size={17} />Bandingkan</button>
                 <button type="button" aria-label="Laporan" title="Laporan" disabled={!selectedCase && !cases[0]} onClick={() => setFullReportCase(selectedCase || cases[0])} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-35 2xl:justify-start 2xl:px-3 2xl:text-xs"><FileText size={17} />Laporan</button>
-                <button type="button" aria-label="Backup Data" title="Backup Data" onClick={() => setBackupDialogOpen(true)} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white 2xl:justify-start 2xl:px-3 2xl:text-xs"><Settings size={17} />Backup Data</button>
+                <button type="button" aria-label="Backup Data" title="Backup Data" onClick={() => setBackupDialogOpen(true)} className="flex min-h-11 items-center justify-center gap-3 rounded-lg px-0 text-[0] font-semibold text-slate-400 hover:bg-slate-800 hover:text-white 2xl:justify-start 2xl:px-3 2xl:text-xs"><Archive size={17} />Backup Data</button>
               </nav>
               <div className="hidden border-t border-slate-800 p-4 2xl:block">
                 <div className="flex items-center gap-2"><UserProfileBadge /><div className="min-w-0"><strong className="block truncate text-[11px] text-slate-200">zakzav</strong><small className="text-[9px] text-slate-500">Clinical workspace</small></div></div>
@@ -2717,7 +3199,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
             </aside>
             <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* header */}
-            <div className="grid shrink-0 grid-cols-[36px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 border-b border-slate-700/80 bg-[#0b1627] px-3 py-2.5 sm:px-5 2xl:grid-cols-[36px_minmax(160px,1fr)_minmax(220px,360px)_auto]">
+            <div className="grid shrink-0 grid-cols-[36px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 border-b border-slate-700/80 bg-[#0b1627] px-3 py-2.5 sm:px-5 sm:grid-cols-[36px_minmax(120px,1fr)_auto]">
               {/* Icon */}
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600">
                 <FolderOpen className="h-4 w-4 text-white" aria-hidden="true" />
@@ -2729,7 +3211,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                   <span className="truncate text-[13px] font-black text-white leading-tight">Kasus Pasien</span>
                   {incompleteCases.length > 0 && (
                     <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500 px-1.5 py-0.5 text-[7px] font-black text-white leading-none">
-                      {incompleteCases.length} pending
+                      {incompleteCases.length} belum Post-Op
                     </span>
                   )}
                 </div>
@@ -2748,24 +3230,18 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 </div>
               </div>
 
-              <div className="relative hidden min-w-0 w-full 2xl:block">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari pasien, prosedur, atau tanggal..." className="h-11 w-full rounded-lg border border-slate-700 bg-[#07111e] pl-10 pr-12 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-violet-500" />
-                <kbd className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-slate-800 px-2 py-1 text-[9px] text-slate-400">⌘ K</kbd>
-              </div>
-
               {/* Action group */}
-              <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-1.5 2xl:col-span-1">
+              <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-1.5 sm:col-span-1">
                 {hasCloud && pendingCloudCases.length > 0 && (
                   <button
                     type="button"
-                    onClick={handleRefresh}
+                    onClick={() => handleRefresh()}
                     disabled={loading || syncing}
                     className="flex min-h-9 items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/10 px-2.5 text-[9px] font-black text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-40"
-                    title="Kirim semua kasus lokal yang tertunda ke Google Sheets"
+                    title="Sinkronkan kasus dan perubahan tertunda ke Google Sheets"
                   >
                     {loading || syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                    <span>{pendingCloudCases.length} lokal</span>
+                    <span>{pendingCloudCases.length} menunggu sinkronisasi</span>
                   </button>
                 )}
                 {/* Utility — hidden on mobile */}
@@ -2774,42 +3250,35 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                   {hasCloud && (
                     <button
                       type="button"
-                      onClick={handleRefresh}
-                      disabled={loading}
+                      onClick={() => handleRefresh()}
+                      disabled={loading || syncing}
                       className="flex h-7 w-7 items-center justify-center rounded-full bg-white/8 text-purple-200 hover:bg-white/15 disabled:opacity-40 transition"
                       title="Sinkronkan kasus lokal lalu refresh dari cloud"
                     >
                       <RotateCcw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={handleExportBackup}
-                    disabled={cases.length === 0}
-                    title="Backup semua kasus ke file JSON"
-                    className="flex h-7 w-7 items-center justify-center rounded-full bg-white/8 text-purple-200 hover:bg-white/15 disabled:opacity-30 transition"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => backupInputRef.current?.click()}
-                    title="Restore kasus dari file JSON"
-                    className="flex h-7 w-7 items-center justify-center rounded-full bg-white/8 text-purple-200 hover:bg-white/15 transition"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                  </button>
-                  <input
-                    ref={backupInputRef}
-                    type="file"
-                    accept=".json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) { handleImportBackup(f); e.target.value = ""; }
-                    }}
-                  />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setBackupDialogOpen(true)}
+                  aria-label="Backup kasus"
+                  title="Backup dan pulihkan kasus"
+                  className="grid h-9 w-9 place-items-center rounded-full bg-white/8 text-purple-200 hover:bg-white/15 sm:h-7 sm:w-7"
+                >
+                  <Archive className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                </button>
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void handleImportBackup(file);
+                    event.target.value = "";
+                  }}
+                />
 
                 {/* Separator */}
                 <div className="hidden sm:block h-4 w-px mx-1 bg-purple-400/20" />
@@ -2834,7 +3303,6 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                   );
                 })()}
 
-                {/* Simpan — icon only on mobile, icon+text on desktop */}
                 <button
                   type="button"
                   onClick={() => { setShowSaveForm(true); setCloudError(""); }}
@@ -2843,7 +3311,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                   title="Simpan kasus"
                 >
                   <Plus className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline text-[10px] font-black">Kasus Baru</span>
+                  <span className="whitespace-nowrap text-xs font-bold">Kasus Baru</span>
                 </button>
 
                 {/* Profile */}
@@ -2853,6 +3321,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 <button
                   type="button"
                   onClick={onClose}
+                  aria-label="Tutup daftar kasus"
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/8 text-purple-200/70 hover:bg-white/15 hover:text-white transition sm:h-7 sm:w-7"
                 >
                   <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
@@ -2874,7 +3343,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                     >
                       <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
                       <div className="min-w-0 flex-1"><p className="text-[10px] text-amber-200">{cloudError}</p>
-                        {hasCloud && <button type="button" onClick={handleRefresh} disabled={loading} className="mt-1 text-[9px] font-black text-amber-300 underline disabled:opacity-40">Coba lagi</button>}
+                        {hasCloud && <button type="button" onClick={() => handleRefresh()} disabled={loading || syncing} className="mt-1 text-[9px] font-black text-amber-300 underline disabled:opacity-40">Coba lagi</button>}
                       </div>
                     </motion.div>
                   )}
@@ -2943,13 +3412,13 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                 </AnimatePresence>
 
                 {/* Search */}
-              <div className="relative 2xl:hidden">
+              <div className="relative">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Cari pasien, prosedur, atau gambar..."
+                    placeholder="Cari nama, ID, prosedur, gambar, atau tanggal"
                     className="min-h-11 w-full rounded-lg border border-slate-700 bg-[#0d192a] py-2 pl-10 pr-9 text-base text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-violet-500 sm:text-xs"
                   />
                 </div>
@@ -2965,6 +3434,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                       key={chip.id}
                       type="button"
                       onClick={() => setFilterStatus(chip.id)}
+                      aria-pressed={filterStatus === chip.id}
                       className={`min-h-9 rounded-md px-3 py-1.5 text-[9px] font-black transition ${
                         filterStatus === chip.id
                           ? "bg-violet-600 text-white"
@@ -2977,6 +3447,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                   {procOptions.length > 1 && (
                     <select
                       value={filterProc}
+                      aria-label="Filter prosedur"
                       onChange={(e) => setFilterProc(e.target.value)}
                       className="ml-auto min-h-9 rounded-md border border-slate-700 bg-[#101c2d] py-1 pl-2.5 pr-6 text-base text-slate-300 outline-none focus:border-violet-500 sm:text-[9px]"
                     >
@@ -3103,16 +3574,15 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
                             <CaseCard
                               key={c.id}
                               c={c}
-                              onSelect={(c) => setSelectedCaseId(c.id === selectedCaseId ? null : c.id)}
-                              onDelete={(id) => setDeleteTarget(cases.find(c => c.id === id) || null)}
-                              selected={c.id === selectedCaseId}
-                              onUpdateSnapshot={(id, dataUrl) => {
-                                setCases(prev => {
-                                  const updated = prev.map(x => x.id === id ? { ...x, snapshot: dataUrl } : x);
-                                  saveCases(updated);
-                                  return updated;
-                                });
+                              onSelect={(c) => {
+                                setSelectedCaseId(c.id === selectedCaseId ? null : c.id);
                               }}
+                              onDelete={() => openDelete(c)}
+                              onRetrySync={hasCloud && needsCaseSync(c) ? handleRefresh : undefined}
+                              syncBusy={loading || syncing || deleting}
+                              syncActive={retryCaseId === c.id}
+                              selected={c.id === selectedCaseId}
+                              onUpdateSnapshot={handleReplaceSnapshot}
                             />
                           ))}
                         </AnimatePresence>
@@ -3185,6 +3655,18 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       {/* ── Case Detail Modal — portal terpisah ── */}
       {createPortal(
         <CaseDetailModal
+          projectAvailable={Boolean(onOpenProject && selectedCaseId && linkedProjectId === selectedCaseId)}
+          onOpenProject={onOpenProject && selectedCaseId ? async () => {
+            const payload = await readCaseProject(selectedCaseId);
+            if (!payload) throw new Error("Proyek tidak tersedia di perangkat ini.");
+            await onOpenProject(payload);
+          } : undefined}
+          onLinkProject={selectedCaseId && currentSession?.projectFn ? async () => {
+            if (linkedProjectId === selectedCaseId && !window.confirm("Ganti proyek yang tertaut dengan kanvas aktif?")) return;
+            await saveCaseProject(selectedCaseId, await currentSession.projectFn());
+            setLinkedProjectId(selectedCaseId);
+          } : undefined}
+          startTab={hasPostOpData(selectedCase) ? "compare" : "overview"}
           caseData={
             selectedCase &&
             !caseDetailMinimized &&
@@ -3195,13 +3677,19 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
           onClose={() => { setSelectedCaseId(null); setCaseDetailMinimized(false); }}
           onMinimize={() => setCaseDetailMinimized(true)}
           onEdit={(id) => { setEditingCaseId(id); }}
-          onPostOp={(c) => { setPostOpCase(c); }}
+          onPostOp={(c) => {
+            if (postOpCase?.id !== c.id) setPostOpCase(c);
+            setPostOpMinimized(false);
+          }}
+          onRestorePostOp={postOpMinimized && postOpCase?.id === selectedCaseId
+            ? () => setPostOpMinimized(false)
+            : undefined}
           onLoadAsLayer={onLoadAsLayer}
           onOpenInTemplating={onOpenInTemplating}
           onPreOpReport={(c) => setPreOpReportCase(c)}
           onFullReport={(c) => setFullReportCase(c)}
           onCompare={(c) => setCompareCases([c])}
-          onDelete={(c) => setDeleteTarget(c)}
+          onDelete={openDelete}
           onLightbox={(src, name, caseId) => { setLightboxSrc(src); setLightboxName(name); setLightboxCaseId(caseId ?? null); }}
           onPrePhotosChange={handlePrePhotosChange}
         />,
@@ -3272,7 +3760,11 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         <div
           className="fixed inset-0 z-[100001] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
           onClick={(event) => { if (event.target === event.currentTarget) setBackupDialogOpen(false); }}
-          onKeyDown={(event) => { if (event.key === "Escape") setBackupDialogOpen(false); }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            setBackupDialogOpen(false);
+          }}
           role="presentation"
         >
           <section
@@ -3285,7 +3777,8 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
               <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-500/15 text-sky-300"><Settings size={18} /></div>
               <div className="min-w-0 flex-1">
                 <h2 id="case-backup-title" className="text-sm font-bold">Backup data kasus</h2>
-                <p className="mt-1 text-[11px] text-slate-400">{cases.length} kasus tersimpan. Pulihkan JSON akan menambahkan kasus baru tanpa menimpa ID yang sudah ada.</p>
+                <p className="mt-1 text-[11px] text-slate-400">{cases.length} kasus tersimpan. Pulihkan JSON menambahkan kasus berdasarkan ID baru.</p>
+                <p className="mt-1 text-[11px] text-slate-400">Foto lokal yang tersedia disertakan dalam JSON. Foto Drive tersimpan sebagai tautan dan memerlukan akses Drive.</p>
               </div>
               <button type="button" aria-label="Tutup" onClick={() => setBackupDialogOpen(false)} className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-white"><X size={17} /></button>
             </div>
@@ -3299,7 +3792,9 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
       )}
       <DeleteConfirmModal
         caseData={deleteTarget}
-        onConfirm={() => { handleDelete(deleteTarget.id); setDeleteTarget(null); }}
+        busy={deleting || syncing || loading}
+        error={deleteError}
+        onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}
       />
       {showSaveForm && (
@@ -3307,6 +3802,10 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
           currentSession={currentSession}
           cases={cases}
           onSave={handleSave}
+          onOpenExisting={(id) => {
+            setShowSaveForm(false);
+            setSelectedCaseId(id);
+          }}
           onCancel={() => setShowSaveForm(false)}
         />
       )}
@@ -3316,15 +3815,11 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
             src={lightboxSrc}
             patientName={lightboxName}
             onClose={() => { setLightboxSrc(null); setLightboxName(null); setLightboxCaseId(null); }}
-            onReplaceSnapshot={(dataUrl) => {
-              if (!lightboxCaseId) return;
-              setCases(prev => {
-                const updated = prev.map(c => c.id === lightboxCaseId ? { ...c, snapshot: dataUrl } : c);
-                saveCases(updated);
-                return updated;
-              });
+            onReplaceSnapshot={lightboxCaseId ? (dataUrl) => {
+              if (!handleReplaceSnapshot(lightboxCaseId, dataUrl)) return false;
               setLightboxSrc(dataUrl);
-            }}
+              return true;
+            } : undefined}
           />
         )}
       </AnimatePresence>

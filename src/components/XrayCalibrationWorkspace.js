@@ -32,6 +32,7 @@ import { ID, Query } from "appwrite";
 import { AnimatePresence, motion, useDragControls } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import {
   BadgeCheck,
   Bone,
@@ -133,6 +134,7 @@ import {
   getHipMetricLabelOffset,
   getMissingPelvicLines,
   getPelvicLandmarkSet,
+  getPendingPelvicContinuation,
   HIP_RESULT_DEFINITIONS,
   isHipResultMeasurementRelevant,
   PELVIC_ADDABLE_LINES,
@@ -157,7 +159,6 @@ import TemplateStoragePicker from "./TemplateStoragePicker";
 import WorkflowProgress from "./WorkflowProgress";
 import SmartHintBanner from "./SmartHintBanner";
 import PreOpSummaryModal from "./PreOpSummaryModal";
-import PreOpReportModal from "./PreOpReportModal";
 import ImplantSizePanel from "./ImplantSizePanel";
 import NormmedFemoralSizeChecker, {
   getNormmedFemoralSizeMatches,
@@ -166,7 +167,6 @@ import TraumaPlanningPanel from "./TraumaPlanningPanel";
 import TKAApproachAnimator from "./TKAApproachAnimator";
 import LandmarkAnnotationPanel from "./LandmarkAnnotationPanel";
 import DriveImplantLibraryPanel from "./DriveImplantLibraryPanel";
-import PatientCaseManager from "./PatientCaseManager";
 import PlanningWorkspace, {
   PlanningCorrectionControls,
 } from "@/app/simple/PlanningWorkspace";
@@ -177,7 +177,6 @@ import {
   THA_PLANNING_REFERENCE,
 } from "@/app/simple/planningReference";
 import { createPlanningSession } from "@/lib/planningWorkspace";
-import TemplatingAnalytics from "./TemplatingAnalytics";
 import NavClock from "./workspace/NavClock";
 import Icon from "./workspace/Icon";
 import InfoTooltip from "./workspace/InfoTooltip";
@@ -434,6 +433,15 @@ import {
 import TKAAssessmentPanel from "./TKAAssessmentPanel";
 import PostTHAAssessmentPanel from "./PostTHAAssessmentPanel";
 import PreTKAAssessmentPanel from "./PreTKAAssessmentPanel";
+
+function WorkspacePanelLoading() {
+  return <div role="status" className="pointer-events-none fixed inset-x-0 bottom-20 z-[90] mx-auto w-max rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">Memuat panel…</div>;
+}
+
+const PreOpReportModal = dynamic(() => import("./PreOpReportModal"), { loading: WorkspacePanelLoading });
+const PatientCaseManager = dynamic(() => import("./PatientCaseManager"), { loading: WorkspacePanelLoading });
+const TemplatingAnalytics = dynamic(() => import("./TemplatingAnalytics"), { loading: WorkspacePanelLoading });
+const PRACTICE_IMAGE_NAME = "Latihan AP Lutut Kiri";
 
 const IDLE_TUTORIAL_DELAY_MS = 120000;
 const MIN_SCALE = 0.1;
@@ -1037,7 +1045,6 @@ export default function XrayCalibrationWorkspace({
   const planningAngleMetricRef = useRef(null);
   const planningCircleMetricRef = useRef(null);
   const nextHkaIdRef = useRef(1);
-  const hkaCompletionFiredRef = useRef(false);
   const pendingHkaUpdateIdRef = useRef(null);
   // How many jla draft points were pre-filled (reused from a completed
   // Mechanical Axis) when the current hkaAuto draft session began. Only
@@ -1156,7 +1163,10 @@ export default function XrayCalibrationWorkspace({
   // below). Switching modes only takes effect on the next pelvic analysis
   // run — it doesn't retroactively change points already placed.
   const [pelvicAnalysisMode, setPelvicAnalysisMode] = useState("quick");
-  const activePelvicLandmarks = getPelvicLandmarkSet(pelvicAnalysisMode);
+  const [pelvicContinuationSteps, setPelvicContinuationSteps] = useState([]);
+  const activePelvicLandmarks = pelvicAnalysisMode === "continuation"
+    ? pelvicContinuationSteps
+    : getPelvicLandmarkSet(pelvicAnalysisMode);
   // Mirrors activePelvicLandmarks for synchronous reads inside memoized
   // callbacks whose dependency array doesn't include pelvicAnalysisMode —
   // same reasoning/pattern as pelvicLandmarksRef below.
@@ -1183,7 +1193,9 @@ export default function XrayCalibrationWorkspace({
   // landmark list directly instead of via activePelvicLandmarksRef, which
   // would still read the *old* mode until the next render.
   const continueToDetailedPelvicAnalysis = useCallback(() => {
-    const continuationLandmarks = getPelvicLandmarkSet("continuation");
+    const continuationLandmarks = getPendingPelvicContinuation(pelvicLandmarksRef.current);
+    if (continuationLandmarks.length === 0) return;
+    setPelvicContinuationSteps(continuationLandmarks);
     setPelvicAnalysisMode("continuation");
     setDraftPelvicAnalysisPoints([]);
     pelvicAnalysisCompletionRef.current = false;
@@ -1243,6 +1255,7 @@ export default function XrayCalibrationWorkspace({
   // call inside the setPelvicLandmarks updater (which Strict Mode would
   // double-invoke).
   const pelvicLandmarksRef = useRef([]);
+  const pendingPelvicContinuation = getPendingPelvicContinuation(pelvicLandmarks);
   const activePelvicAnalysisIdRef = useRef(null);
   const missingPelvicLines = useMemo(
     () => getMissingPelvicLines(pelvicLandmarks),
@@ -1270,6 +1283,10 @@ export default function XrayCalibrationWorkspace({
   const [simpleLayerBendOpen, setSimpleLayerBendOpen] = useState(false);
   const [hkaSets, setHkaSets] = useState([]);
   const [draftHkaPoints, setDraftHkaPoints] = useState([]);
+  const [landmarkCorrectionIndex, setLandmarkCorrectionIndex] = useState(null);
+  const [pelvicCorrectionConfidence, setPelvicCorrectionConfidence] = useState("jelas");
+  const [hkaPointError, setHkaPointError] = useState("");
+  const landmarkCorrectionViewRef = useRef(null);
   const [draftCut, setDraftCut] = useState(null);
   const [draftFreeLine, setDraftFreeLine] = useState(null);
   const [freeLineMode, setFreeLineMode] = useState(DEFAULT_FREE_LINE_MODE);
@@ -1823,6 +1840,9 @@ export default function XrayCalibrationWorkspace({
   const [saveBeforeLeaveModalOpen, setSaveBeforeLeaveModalOpen] =
     useState(false);
   const [preOpReportModalOpen, setPreOpReportModalOpen] = useState(false);
+  const practiceImageLoadingRef = useRef(false);
+  const mainImageRevisionRef = useRef(0);
+  const [practiceImageLoading, setPracticeImageLoading] = useState(false);
   const [patientCaseManagerOpen, setPatientCaseManagerOpen] = useState(false);
   const [caseNavigationRequest, setCaseNavigationRequest] = useState(null);
   const [wsAnalyticsOpen, setWsAnalyticsOpen] = useState(false);
@@ -2602,23 +2622,13 @@ export default function XrayCalibrationWorkspace({
   }, [selectedHka]);
   const activeTkaJointAngles = useMemo(() => {
     const requestedMode = planningSessions.tka?.tkaImageMode === "ap" ? "knee-ap" : "jla";
-    // Bug: this never consulted which side (L/R) is currently selected, and
-    // planningSession.side wasn't even in the dependency list — so the
-    // pre-cut axis lines stayed on whichever HKA set was last touched
-    // regardless of switching sides in the UI ("tidak berubah" report).
     const requestedSide = normalizeHkaSide(planningSessions.tka?.side);
-    const eligible = (item) => item?.mode === requestedMode;
-    const matchesSide = (item) =>
-      !requestedSide || !item?.side || normalizeHkaSide(item.side) === requestedSide;
+    const eligible = (item) => item?.mode === requestedMode &&
+      normalizeHkaSide(item.side) === requestedSide &&
+      Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation);
     const source =
-      (eligible(selectedHka) && matchesSide(selectedHka) ? selectedHka : null) ||
-      hkaSets.find(
-        (item) => item.id === activeTkaSourceId && eligible(item) && matchesSide(item),
-      ) ||
-      [...hkaSets].reverse().find((item) => eligible(item) && matchesSide(item)) ||
-      // Last resort: no set matches the current side at all (e.g. only the
-      // other side has been placed yet) — better to show something than
-      // nothing, same as the original fallback.
+      (eligible(selectedHka) ? selectedHka : null) ||
+      hkaSets.find((item) => item.id === activeTkaSourceId && eligible(item)) ||
       [...hkaSets].reverse().find(eligible);
     const shaft = [...hkaSets].reverse().find((item) => item.mode === "fta" && item.side === source?.side);
     return applyTkaAxisLines(source, lines, shaft);
@@ -6443,6 +6453,13 @@ export default function XrayCalibrationWorkspace({
     [clampViewToViewport, view.scale],
   );
 
+  const restoreLandmarkCorrectionView = useCallback(() => {
+    const original = landmarkCorrectionViewRef.current;
+    if (!original) return;
+    landmarkCorrectionViewRef.current = null;
+    setView(original);
+  }, []);
+
   const focusGuidePoint = useCallback(
     (toolName, index) => {
       const pointsByTool = {
@@ -7279,6 +7296,9 @@ export default function XrayCalibrationWorkspace({
         setToolConfigModal(null);
       }
       setTool(nextTool);
+      restoreLandmarkCorrectionView();
+      setLandmarkCorrectionIndex(null);
+      setHkaPointError("");
       if (nextTool === "hkaAuto") {
         const initialPoints = Array.isArray(options?.initialHkaPoints)
           ? options.initialHkaPoints.map((point) => ({ ...point }))
@@ -7350,6 +7370,7 @@ export default function XrayCalibrationWorkspace({
       isMobileViewport,
       openSimpleCalibrationModal,
       resetMobileLineTapTarget,
+      restoreLandmarkCorrectionView,
       setDraftAnglePoints,
       setDraftCirclePoints,
       setDraftFreeLine,
@@ -9788,7 +9809,6 @@ export default function XrayCalibrationWorkspace({
         const found = landmarksList.find((item) => item.key === definition.key);
         return found ? { x: found.x, y: found.y, confidence: found.confidence } : null;
       });
-      if (orderedPoints.some((point) => !point)) return;
       const generated = buildPelvicAnalysisMeasurements(orderedPoints, analysisId);
 
       setLines((previous) => {
@@ -14003,6 +14023,13 @@ export default function XrayCalibrationWorkspace({
           draftHkaPoints[i].x,
           draftHkaPoints[i].y,
         );
+        if (i === landmarkCorrectionIndex) {
+          overlayCtx.strokeStyle = "#facc15";
+          overlayCtx.lineWidth = 2;
+          overlayCtx.beginPath();
+          overlayCtx.arc(pointItem.x, pointItem.y, 9, 0, Math.PI * 2);
+          overlayCtx.stroke();
+        }
         // Dot with label
         overlayCtx.fillStyle = ptColor;
         overlayCtx.strokeStyle = "rgba(0,0,0,0.45)";
@@ -14351,6 +14378,7 @@ export default function XrayCalibrationWorkspace({
     draftCut,
     draftFreeLine,
     draftHkaPoints,
+    landmarkCorrectionIndex,
     draftHalluxValgusPoints,
     draftLine,
     freeLineMode,
@@ -14556,6 +14584,7 @@ export default function XrayCalibrationWorkspace({
         return false;
       }
 
+      mainImageRevisionRef.current += 1;
       nextLineIdRef.current = 1;
       nextAngleIdRef.current = 1;
       nextCircleIdRef.current = 1;
@@ -14572,6 +14601,16 @@ export default function XrayCalibrationWorkspace({
       setAngles([]);
       setCircles([]);
       setHkaSets([]);
+      pelvicLandmarksRef.current = [];
+      activePelvicAnalysisIdRef.current = null;
+      setPelvicLandmarks([]);
+      setPelvicAnalysisMode("quick");
+      setAddingPelvicLineId(null);
+      setPelvicLineAdditionPoints([]);
+      setLandmarkCorrectionIndex(null);
+      landmarkCorrectionViewRef.current = null;
+      pelvicNextPointUncertainRef.current = false;
+      setPelvicNextPointUncertainArmed(false);
       setDraftAnglePoints([]);
       setDraftCirclePoints([]);
       setDraftCenterFinderPoints([]);
@@ -15627,7 +15666,7 @@ export default function XrayCalibrationWorkspace({
         centerFinder: draftCenterFinderPoints,
       };
       const activeDraftPoints = draftPointSets[tool];
-      if (activeDraftPoints?.length) {
+      if (activeDraftPoints?.length && !((tool === "hkaAuto" || tool === "pelvicAnalysis") && landmarkCorrectionIndex !== null)) {
         const hitRadius = isTouchLikePointer ? 18 : 11;
         const firstDraggableIndex =
           tool === "hkaAuto" && hkaInputMode === "jla"
@@ -18082,6 +18121,19 @@ export default function XrayCalibrationWorkspace({
           return;
         }
 
+        if (landmarkCorrectionIndex !== null) {
+          const index = landmarkCorrectionIndex;
+          setDraftPelvicAnalysisPoints((points) => points.map((point, pointIndex) =>
+            pointIndex === index
+              ? { ...point, x: snappedPlacementPoint.x, y: snappedPlacementPoint.y, confidence: pelvicCorrectionConfidence }
+              : point,
+          ));
+          restoreLandmarkCorrectionView();
+          setLandmarkCorrectionIndex(null);
+          setNotice("Landmark dikoreksi. Lanjutkan titik berikutnya.");
+          return;
+        }
+
         const pointWasUncertain = pelvicNextPointUncertainRef.current;
         pelvicNextPointUncertainRef.current = false;
         setPelvicNextPointUncertainArmed(false);
@@ -18160,7 +18212,7 @@ export default function XrayCalibrationWorkspace({
           confidence: next[index].confidence || "jelas",
         }));
         const seededLandmarks = isContinuation
-          ? [...pelvicLandmarksRef.current, ...newlyCollected]
+          ? [...new Map([...pelvicLandmarksRef.current, ...newlyCollected].map((point) => [point.key, point])).values()]
           : newlyCollected;
         const orderedPoints = isContinuation
           ? PELVIC_ANALYSIS_LANDMARKS.map((definition) => {
@@ -18523,41 +18575,40 @@ export default function XrayCalibrationWorkspace({
         setSelectedCircleId(null);
         setSelectedHkaId(null);
         setSelectedCutLayerId(null);
-        setDraftAnglePoints((prev) => {
-          const next = [
-            ...prev,
-            { x: snappedPlacementPoint.x, y: snappedPlacementPoint.y },
-          ];
-          if (next.length < 3) {
-            setNotice(`Angle: pilih ${3 - next.length} titik lagi.`);
-            continueTouchDraftDrag("angle", next.length - 1);
-            return next;
-          }
+        const next = [
+          ...draftAnglePoints,
+          { x: snappedPlacementPoint.x, y: snappedPlacementPoint.y },
+        ];
+        if (next.length < 3) {
+          setNotice(`Angle: pilih ${3 - next.length} titik lagi.`);
+          continueTouchDraftDrag("angle", next.length - 1);
+          setDraftAnglePoints(next);
+          return;
+        }
 
-          const nextAngle = {
-            id: nextAngleIdRef.current,
-            side: canvasAnatomySide,
-            metric: planningAngleMetricRef.current,
-            p1: next[0],
-            p2: next[1],
-            p3: next[2],
-            color: DEFAULT_ANGLE_COLOR,
-            labelOffsetX: DEFAULT_ANGLE_LABEL_OFFSET_X,
-            labelOffsetY: DEFAULT_ANGLE_LABEL_OFFSET_Y,
-            resultOpacity: DEFAULT_LABEL_OPACITY,
-            strokeWidth: DEFAULT_ANGLE_STROKE_WIDTH,
-          };
-          planningAngleMetricRef.current = null;
-          nextAngleIdRef.current += 1;
-          setAngles((items) => [...items, nextAngle]);
-          setSelectedAngleId(nextAngle.id);
-          setNotice("Angle measurement dibuat.");
-          setTool(getIdleTool());
-          if (shouldUseMobileOneShotTool) {
-            setMobileControlsOpen(false);
-          }
-          return [];
-        });
+        const nextAngle = {
+          id: nextAngleIdRef.current,
+          side: canvasAnatomySide,
+          metric: planningAngleMetricRef.current,
+          p1: next[0],
+          p2: next[1],
+          p3: next[2],
+          color: DEFAULT_ANGLE_COLOR,
+          labelOffsetX: DEFAULT_ANGLE_LABEL_OFFSET_X,
+          labelOffsetY: DEFAULT_ANGLE_LABEL_OFFSET_Y,
+          resultOpacity: DEFAULT_LABEL_OPACITY,
+          strokeWidth: DEFAULT_ANGLE_STROKE_WIDTH,
+        };
+        planningAngleMetricRef.current = null;
+        nextAngleIdRef.current += 1;
+        setAngles((items) => [...items, nextAngle]);
+        setSelectedAngleId(nextAngle.id);
+        setNotice("Angle measurement dibuat.");
+        setTool(getIdleTool());
+        if (shouldUseMobileOneShotTool) {
+          setMobileControlsOpen(false);
+        }
+        setDraftAnglePoints([]);
         return;
       }
 
@@ -18684,6 +18735,27 @@ export default function XrayCalibrationWorkspace({
       }
 
       if (tool === "hkaAuto") {
+        const correctionIndex = landmarkCorrectionIndex;
+        setHkaPointError("");
+        if (correctionIndex !== null) {
+          const overlaps = draftHkaPoints.some((point, index) =>
+            index !== correctionIndex &&
+            Math.hypot(point.x - snappedPlacementPoint.x, point.y - snappedPlacementPoint.y) < 1,
+          );
+          if (overlaps) {
+            setHkaPointError("Posisi ini sudah digunakan. Pilih posisi baru untuk titik yang dikoreksi.");
+            return;
+          }
+          setDraftHkaPoints((points) => points.map((point, index) =>
+            index === correctionIndex
+              ? { x: snappedPlacementPoint.x, y: snappedPlacementPoint.y }
+              : point,
+          ));
+          restoreLandmarkCorrectionView();
+          setLandmarkCorrectionIndex(null);
+          setNotice(getHkaDraftNotice(hkaInputMode, draftHkaPoints.length));
+          return;
+        }
         const isRedrawingExistingHka =
           pendingHkaUpdateIdRef.current !== null;
         const hitHkaHandle = isRedrawingExistingHka
@@ -18722,116 +18794,109 @@ export default function XrayCalibrationWorkspace({
         setSelectedAngleId(null);
         setSelectedCircleId(null);
         setSelectedCutLayerId(null);
-        hkaCompletionFiredRef.current = false;
-        setDraftHkaPoints((prev) => {
-          const next = [
-            ...prev,
-            { x: snappedPlacementPoint.x, y: snappedPlacementPoint.y },
-          ];
-          const definition = getHkaModeDefinition(hkaInputMode);
-          if (next.length < definition.points.length) {
-            setNotice(getHkaDraftNotice(hkaInputMode, next.length));
-            // jla mode's hip/knee/ankle (indices 0-2) are only pre-filled
-            // (reused from a completed Mechanical Axis) when the draft
-            // session actually started that way — see jlaInitialReusedCountRef.
-            // Entering jla without a reused axis means those points are
-            // placed by hand too and should get the same touch-drag assist.
-            const firstDraggableIndex =
-              hkaInputMode === "jla" ? jlaInitialReusedCountRef.current : 0;
-            if (next.length - 1 >= firstDraggableIndex) {
-              continueTouchDraftDrag("hkaAuto", next.length - 1);
-            }
-            return next;
+        const next = [
+          ...draftHkaPoints,
+          { x: snappedPlacementPoint.x, y: snappedPlacementPoint.y },
+        ];
+        const definition = getHkaModeDefinition(hkaInputMode);
+        if (next.length < definition.points.length) {
+          setNotice(getHkaDraftNotice(hkaInputMode, next.length));
+          // jla mode's hip/knee/ankle (indices 0-2) are only pre-filled
+          // (reused from a completed Mechanical Axis) when the draft
+          // session actually started that way — see jlaInitialReusedCountRef.
+          // Entering jla without a reused axis means those points are
+          // placed by hand too and should get the same touch-drag assist.
+          const firstDraggableIndex =
+            hkaInputMode === "jla" ? jlaInitialReusedCountRef.current : 0;
+          if (next.length - 1 >= firstDraggableIndex) {
+            continueTouchDraftDrag("hkaAuto", next.length - 1);
           }
-          // Guard: prevent double-fire from React StrictMode functional updater invocations
-          if (hkaCompletionFiredRef.current) return [];
-          hkaCompletionFiredRef.current = true;
+          setDraftHkaPoints(next);
+          return;
+        }
+        const pointFields = Object.fromEntries(
+          definition.points.map((pointDef, index) => [pointDef.key, next[index]]),
+        );
+        const result = getHkaMeasurementResult({ ...pointFields, mode: hkaInputMode, side: hkaSide });
+        if (!Number.isFinite(result.absoluteDeviation)) {
+          const message = "Landmark belum valid. Pilih ulang titik terakhir atau koreksi titik sebelumnya.";
+          setHkaPointError(message);
+          setNotice(message);
+          return;
+        }
+        setDraftHkaPoints([]);
 
-          // If updating an existing HKA item, overwrite its points instead of creating new
-          if (pendingHkaUpdateIdRef.current !== null) {
-            const updateId = pendingHkaUpdateIdRef.current;
-            pendingHkaUpdateIdRef.current = null;
-            const pointFields = definition.points.reduce(
-              (accumulator, pointDef, index) => {
-                accumulator[pointDef.key] = next[index];
-                return accumulator;
-              },
-              {},
-            );
-            if (hkaInputMode === "full") {
-              pointFields.direction = inferHkaDirectionFromPoints(
-                pointFields.hip,
-                pointFields.knee,
-                pointFields.ankle,
-                hkaSide,
-                "varus",
-              );
-            }
-            updateHkaById(updateId, pointFields);
-            setSelectedHkaId(updateId);
-            setNotice(
-              `${definition.label} diperbarui (${getHkaSideLabel(hkaSide)}).`,
-            );
-            setTool(getIdleTool());
-            if (shouldUseMobileOneShotTool) {
-              setMobileControlsOpen(false);
-            }
-            return [];
-          }
-
-          const nextHka = definition.points.reduce(
-            (accumulator, pointDef, index) => {
-              accumulator[pointDef.key] = next[index];
-              return accumulator;
-            },
-            {
-              id: nextHkaIdRef.current,
-              mode: hkaInputMode,
-              direction: "varus",
-              side: hkaSide,
-              lineColor: DEFAULT_HKA_LINE_COLOR,
-              strokeWidth: hkaInputMode === "knee-ap" ? 0.5 : DEFAULT_HKA_STROKE_WIDTH,
-              labelOffsetX: DEFAULT_HKA_LABEL_OFFSET_X,
-              labelOffsetY: DEFAULT_HKA_LABEL_OFFSET_Y,
-              showArc: hkaInputMode === "full",
-              // Short AP knee films can't show hip/ankle, so the mechanical
-              // axis is estimated by rotating the anatomical femoral axis by
-              // this offset. Default to the literature-validated correction
-              // (anatomical-to-mechanical LDFA bias ~6.3°, but +5° gives the
-              // best CPAK agreement at the classification-boundary level):
-              // Bradbury et al. 2025 (J Orthop Res Ther 10:1407) — 5° slLDFA
-              // correction = 66% exact CPAK / 88% JLO / 75% aHKA agreement
-              // vs long-leg films; consistent with Cooke 2009 (4-5°) and
-              // Luís & Varatojo 2021 (4-6°). Still user-adjustable (-15..15).
-              ...(hkaInputMode === "knee-ap" ? { femoralOffsetDeg: 5 } : {}),
-            },
-          );
+        // If updating an existing HKA item, overwrite its points instead of creating new
+        if (pendingHkaUpdateIdRef.current !== null) {
+          const updateId = pendingHkaUpdateIdRef.current;
+          pendingHkaUpdateIdRef.current = null;
           if (hkaInputMode === "full") {
-            nextHka.direction = inferHkaDirectionFromPoints(
-              nextHka.hip,
-              nextHka.knee,
-              nextHka.ankle,
+            pointFields.direction = inferHkaDirectionFromPoints(
+              pointFields.hip,
+              pointFields.knee,
+              pointFields.ankle,
               hkaSide,
               "varus",
             );
           }
-          nextHkaIdRef.current += 1;
-          setHkaSets((items) => {
-            if (items.some((item) => item.id === nextHka.id)) return items;
-            return [...items, nextHka];
-          });
-          setSelectedHkaId(nextHka.id);
+          updateHkaById(updateId, pointFields);
+          setSelectedHkaId(updateId);
           setNotice(
-            `${definition.label} dibuat dari landmarks${
-              hkaInputMode === "full" ? ` (${getHkaSideLabel(hkaSide)})` : ""
-            }.`,
+            `${definition.label} diperbarui (${getHkaSideLabel(hkaSide)}).`,
           );
           setTool(getIdleTool());
           if (shouldUseMobileOneShotTool) {
             setMobileControlsOpen(false);
           }
-          return [];
+          return;
+        }
+
+        const nextHka = {
+          ...pointFields,
+          id: nextHkaIdRef.current,
+          mode: hkaInputMode,
+          direction: "varus",
+          side: hkaSide,
+          lineColor: DEFAULT_HKA_LINE_COLOR,
+          strokeWidth: hkaInputMode === "knee-ap" ? 0.5 : DEFAULT_HKA_STROKE_WIDTH,
+          labelOffsetX: DEFAULT_HKA_LABEL_OFFSET_X,
+          labelOffsetY: DEFAULT_HKA_LABEL_OFFSET_Y,
+          showArc: hkaInputMode === "full",
+          // Short AP knee films can't show hip/ankle, so the mechanical
+          // axis is estimated by rotating the anatomical femoral axis by
+          // this offset. Default to the literature-validated correction
+          // (anatomical-to-mechanical LDFA bias ~6.3°, but +5° gives the
+          // best CPAK agreement at the classification-boundary level):
+          // Bradbury et al. 2025 (J Orthop Res Ther 10:1407) — 5° slLDFA
+          // correction = 66% exact CPAK / 88% JLO / 75% aHKA agreement
+          // vs long-leg films; consistent with Cooke 2009 (4-5°) and
+          // Luís & Varatojo 2021 (4-6°). Still user-adjustable (-15..15).
+          ...(hkaInputMode === "knee-ap" ? { femoralOffsetDeg: 5 } : {}),
+        };
+        if (hkaInputMode === "full") {
+          nextHka.direction = inferHkaDirectionFromPoints(
+            nextHka.hip,
+            nextHka.knee,
+            nextHka.ankle,
+            hkaSide,
+            "varus",
+          );
+        }
+        nextHkaIdRef.current += 1;
+        setHkaSets((items) => {
+          if (items.some((item) => item.id === nextHka.id)) return items;
+          return [...items, nextHka];
         });
+        setSelectedHkaId(nextHka.id);
+        setNotice(
+          `${definition.label} dibuat dari landmarks${
+            hkaInputMode === "full" ? ` (${getHkaSideLabel(hkaSide)})` : ""
+          }.`,
+        );
+        setTool(getIdleTool());
+        if (shouldUseMobileOneShotTool) {
+          setMobileControlsOpen(false);
+        }
         return;
       }
 
@@ -18958,6 +19023,9 @@ export default function XrayCalibrationWorkspace({
       draftFreeLine,
       draftLine,
       draftHkaPoints,
+      landmarkCorrectionIndex,
+      pelvicCorrectionConfidence,
+      restoreLandmarkCorrectionView,
       draftAxisBuilderPoints,
       draftAnglePoints,
       draftHalluxValgusPoints,
@@ -22579,6 +22647,16 @@ export default function XrayCalibrationWorkspace({
       setAngles([]);
       setCircles([]);
       setHkaSets([]);
+      pelvicLandmarksRef.current = [];
+      activePelvicAnalysisIdRef.current = null;
+      setPelvicLandmarks([]);
+      setPelvicAnalysisMode("quick");
+      setAddingPelvicLineId(null);
+      setPelvicLineAdditionPoints([]);
+      setLandmarkCorrectionIndex(null);
+      landmarkCorrectionViewRef.current = null;
+      pelvicNextPointUncertainRef.current = false;
+      setPelvicNextPointUncertainArmed(false);
       setDraftAnglePoints([]);
       setDraftCirclePoints([]);
       setDraftCenterFinderPoints([]);
@@ -23470,9 +23548,10 @@ export default function XrayCalibrationWorkspace({
     const rows = [];
 
     for (const line of lines) {
+      if (line.id === calibrationLineId) continue;
       const lengthPx = getLineLength(line);
       rows.push({
-        type: String(line.name || "").trim() || lineTypeLabel(line.type),
+        type: `${String(line.metric || line.name || "").trim() || lineTypeLabel(line.type)}${line.estimated ? " (estimasi)" : ""}`,
         value:
           mmPerPixel !== null
             ? formatMeasurementFromPx(lengthPx)
@@ -23481,14 +23560,14 @@ export default function XrayCalibrationWorkspace({
     }
     for (const angle of angles) {
       rows.push({
-        type: angle.metric || angle.name || "ANGLE",
+        type: `${angle.metric || angle.name || "ANGLE"}${angle.estimated ? " (estimasi)" : ""}`,
         value: `${getAngleDegrees(angle.p1, angle.p2, angle.p3).toFixed(2)}°`,
       });
     }
     for (const circle of circles) {
       const diaPx = circle.radius * 2;
       rows.push({
-        type: "DIAMETER",
+        type: `${circle.metric || circle.name || "DIAMETER"}${circle.estimated ? " (estimasi)" : ""}`,
         value:
           mmPerPixel !== null
             ? `${measurementUnit === "cm" ? ((diaPx * mmPerPixel) / 10).toFixed(2) : (diaPx * mmPerPixel).toFixed(2)} ${measurementUnit}`
@@ -23497,23 +23576,23 @@ export default function XrayCalibrationWorkspace({
     }
     for (const item of hkaSets) {
       const result = getHkaMeasurementResult(item);
-      rows.push({
-        type: "HKA",
-        value:
-          result.mode === "fta"
-            ? result.fta !== null && result.predictedHka !== null
-              ? `FTA ${result.fta.toFixed(2)}° | HKAA ${result.predictedHka.toFixed(2)}°`
-              : "FTA belum lengkap"
-            : result.mode === "jla" && result.jla
-              ? `LDFA ${result.jla.LDFA}° | MPTA ${result.jla.MPTA}° | JLCA ${result.jla.JLCA}° | ${result.jla.cpakType}`
-              : result.absoluteDeviation !== null
-                ? `${result.label} (${result.absoluteDeviation.toFixed(2)}°)`
-                : "Belum lengkap",
-      });
+      const side = normalizeHkaSide(item.side) === "left" ? "L" : "R";
+      const isEstimated = result.mode === "knee-ap";
+      const type = result.mode === "fta" ? "FTA" : isEstimated ? "AP Knee (estimasi)" : result.mode === "jla" ? "Kine Line" : "HKA";
+      let value = "Belum lengkap";
+      if (result.mode === "fta" && Number.isFinite(result.fta) && Number.isFinite(result.predictedHka)) {
+        value = `FTA ${result.fta.toFixed(2)}° | HKAA estimasi ${result.predictedHka.toFixed(2)}°`;
+      } else if (result.jla) {
+        value = `mLDFA ${result.jla.LDFA}° | mMPTA ${result.jla.MPTA}° | JLCA ${result.jla.JLCA}° | ${result.jla.cpakType}`;
+      } else if (result.mode === "full" && Number.isFinite(result.absoluteDeviation)) {
+        value = `${result.label} (${result.absoluteDeviation.toFixed(2)}°)`;
+      }
+      rows.push({ type: `${type} (${side})`, value });
     }
     return rows;
   }, [
     angles,
+    calibrationLineId,
     circles,
     formatMeasurementFromPx,
     hkaSets,
@@ -26152,7 +26231,7 @@ export default function XrayCalibrationWorkspace({
   const hkaWizardDefinition = getHkaModeDefinition(hkaInputMode);
   const hkaWizardNextPoint =
     tool === "hkaAuto"
-      ? hkaWizardDefinition.points[draftHkaPoints.length] || null
+      ? hkaWizardDefinition.points[landmarkCorrectionIndex ?? draftHkaPoints.length] || null
       : null;
   const selectedHkaMobileResult = selectedHka
     ? getHkaMeasurementResult(selectedHka)
@@ -27154,6 +27233,7 @@ export default function XrayCalibrationWorkspace({
         metric: circle.metric || circle.name || null,
         side: circle.side,
         source: circle.source,
+        estimated: Boolean(circle.estimated),
         sourceHidden: Boolean(circle.hidden),
         unit: "mm",
         value: linear(circle.radius * 2),
@@ -27199,13 +27279,14 @@ export default function XrayCalibrationWorkspace({
       .reverse()
       .forEach((hka) => {
         const result = getHkaMeasurementResult(hka);
-        const add = (metric, value) =>
+        const add = (metric, value, estimated = result.mode === "knee-ap") =>
           entries.push({
             id: `hka:${hka.id}:${metric}`,
             landmarkGroup: "tka",
             metric,
             name: `${metric} / ${hka.side || "right"} #${hka.id}`,
             value,
+            estimated,
             unit: "deg",
             side: hka.side || "right",
             // Lets the Planning Log's hide/show buttons (and group-hide)
@@ -27215,6 +27296,10 @@ export default function XrayCalibrationWorkspace({
             sourceHkaId: hka.id,
             sourceHidden: Boolean(hka.hidden),
           });
+        if (result.mode === "fta" && Number.isFinite(result.fta) && Number.isFinite(result.predictedHka)) {
+          add("FTA", result.fta);
+          add("HKAA estimasi", result.predictedHka, true);
+        }
         if (result.jla) {
           add("mLDFA", result.jla.LDFA);
           add("mMPTA", result.jla.MPTA);
@@ -27380,8 +27465,15 @@ export default function XrayCalibrationWorkspace({
     tkaResectionPlan,
   ]);
   const updatePlanningSession = (next) => {
-    if (planningProcedure === "tka" && next.tkaImageMode !== planningSession.tkaImageMode) {
+    const changedTkaMode = next.tkaImageMode !== planningSession.tkaImageMode;
+    const changedSide = next.side !== planningSession.side;
+    if (planningProcedure === "tka" && (changedTkaMode || changedSide)) {
+      const hadDraft = (tool === "hkaAuto" && draftHkaPoints.length > 0) ||
+        (tool === "axisBuilder" && draftAxisBuilderPoints.length > 0);
       handleToolChange("pan");
+      if (hadDraft) {
+        setNotice("Draf landmark direset karena sisi atau jenis foto berubah. Mulai wizard untuk pilihan baru.");
+      }
       setSelectedHkaId(null);
       setActiveTkaSourceId(null);
       setFocusedTkaResult(null);
@@ -27431,45 +27523,50 @@ export default function XrayCalibrationWorkspace({
       openImageProcessingModal();
     }
   };
+  const buildPortablePlanningProject = async () => {
+    const payload = buildStoryPayload();
+    const embedImageSource = async (src) => {
+      if (src?.startsWith("data:")) return src;
+      if (src?.startsWith("blob:")) {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error("Gagal membaca gambar lokal.");
+        return readFileAsDataUrl(await response.blob());
+      }
+      return getPersistableImageSrc(src);
+    };
+
+    if (mainImageFileRef.current)
+      payload.mainImageSrc = await readFileAsDataUrl(
+        mainImageFileRef.current,
+      );
+    else payload.mainImageSrc = await embedImageSource(mainImageSrc);
+    for (const layer of payload.cutLayers) {
+      const original = cutLayers.find((item) => item.id === layer.id);
+      if (
+        original?.imageSrc?.startsWith("blob:") ||
+        original?.imageSrc?.startsWith("data:")
+      )
+        layer.imageSrc = await embedImageSource(original.imageSrc);
+      else if (
+        original?.image &&
+        !layer.imageSrc &&
+        original.kind === "free-cut"
+      ) {
+        const canvas = document.createElement("canvas");
+        canvas.width = original.image.naturalWidth || original.image.width;
+        canvas.height = original.image.naturalHeight || original.image.height;
+        canvas.getContext("2d").drawImage(original.image, 0, 0);
+        layer.imageSrc = canvas.toDataURL("image/png");
+      }
+    }
+    if (compareImageSrc)
+      payload.compareImageSrc = await embedImageSource(compareImageSrc);
+    return payload;
+  };
+
   const savePlanningLocally = async () => {
     try {
-      const payload = buildStoryPayload();
-      const embedImageSource = async (src) => {
-        if (src?.startsWith("data:")) return src;
-        if (src?.startsWith("blob:")) {
-          const response = await fetch(src);
-          if (!response.ok) throw new Error("Gagal membaca gambar lokal.");
-          return readFileAsDataUrl(await response.blob());
-        }
-        return getPersistableImageSrc(src);
-      };
-
-      if (mainImageFileRef.current)
-        payload.mainImageSrc = await readFileAsDataUrl(
-          mainImageFileRef.current,
-        );
-      else payload.mainImageSrc = await embedImageSource(mainImageSrc);
-      for (const layer of payload.cutLayers) {
-        const original = cutLayers.find((item) => item.id === layer.id);
-        if (
-          original?.imageSrc?.startsWith("blob:") ||
-          original?.imageSrc?.startsWith("data:")
-        )
-          layer.imageSrc = await embedImageSource(original.imageSrc);
-        else if (
-          original?.image &&
-          !layer.imageSrc &&
-          original.kind === "free-cut"
-        ) {
-          const canvas = document.createElement("canvas");
-          canvas.width = original.image.naturalWidth || original.image.width;
-          canvas.height = original.image.naturalHeight || original.image.height;
-          canvas.getContext("2d").drawImage(original.image, 0, 0);
-          layer.imageSrc = canvas.toDataURL("image/png");
-        }
-      }
-      if (compareImageSrc)
-        payload.compareImageSrc = await embedImageSource(compareImageSrc);
+      const payload = await buildPortablePlanningProject();
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(payload)], { type: "application/json" }),
       );
@@ -27483,6 +27580,29 @@ export default function XrayCalibrationWorkspace({
       setNotice("Project gagal disimpan. Coba kembali.");
     }
   };
+  const restorePlanningProject = async (payload, fallbackName = "case-planning.json") => {
+    const requiredArrays = ["lines", "angles", "circles", "hkaSets", "cutLayers"];
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      !requiredArrays.every((key) => Array.isArray(payload[key])) ||
+      typeof payload.mainImageSrc !== "string" ||
+      !payload.mainImageSrc.trim() ||
+      payload.mainImageSrc.startsWith("blob:")
+    ) {
+      throw new Error("Format project Zakzav tidak valid atau gambar utama tidak tersedia.");
+    }
+
+    await saveImportedStoryToIDB(JSON.stringify(payload));
+    if (payload.mainImageSrc.startsWith("data:image")) {
+      await saveImageToIDB(payload.mainImageSrc, payload.imageName || fallbackName);
+    }
+    await saveCutLayersToIDB(payload.cutLayers);
+    skipBeforeUnloadRef.current = true;
+    setNotice("Project JSON dimuat. Workspace sedang dipulihkan...");
+    window.location.reload();
+  };
+
   const handlePlanningJsonImport = async (event) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -27490,26 +27610,7 @@ export default function XrayCalibrationWorkspace({
 
     try {
       const payload = JSON.parse(await file.text());
-      const requiredArrays = ["lines", "angles", "circles", "hkaSets", "cutLayers"];
-      if (
-        !payload ||
-        typeof payload !== "object" ||
-        !requiredArrays.every((key) => Array.isArray(payload[key])) ||
-        typeof payload.mainImageSrc !== "string" ||
-        !payload.mainImageSrc.trim() ||
-        payload.mainImageSrc.startsWith("blob:")
-      ) {
-        throw new Error("Format project Zakzav tidak valid atau gambar utama tidak tersedia.");
-      }
-
-      await saveImportedStoryToIDB(JSON.stringify(payload));
-      if (payload.mainImageSrc.startsWith("data:image")) {
-        await saveImageToIDB(payload.mainImageSrc, payload.imageName || file.name);
-      }
-      await saveCutLayersToIDB(payload.cutLayers);
-      skipBeforeUnloadRef.current = true;
-      setNotice("Project JSON dimuat. Workspace sedang dipulihkan...");
-      window.location.reload();
+      await restorePlanningProject(payload, file.name);
     } catch (error) {
       setNotice(
         error instanceof SyntaxError
@@ -27594,7 +27695,64 @@ export default function XrayCalibrationWorkspace({
       : `Grup “${group.name}” ditampilkan.`);
   };
 
+  const openPracticeImage = async () => {
+    if (image || practiceImageLoadingRef.current) return;
+    const revision = mainImageRevisionRef.current;
+    practiceImageLoadingRef.current = true;
+    setPracticeImageLoading(true);
+    try {
+      const illustration = await loadImageFromSrc("/tka/ap-view-kiri.svg");
+      if (revision !== mainImageRevisionRef.current) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = 480;
+      canvas.height = 800;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Kanvas tidak tersedia.");
+      context.fillStyle = "#18222c";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const height = 700;
+      const width = illustration.naturalWidth * height / illustration.naturalHeight;
+      context.drawImage(illustration, (canvas.width - width) / 2, 54, width, height);
+      context.fillStyle = "#e2e8f0";
+      context.font = "bold 18px sans-serif";
+      context.fillText("LATIHAN · AP LUTUT KIRI", 22, 34);
+      context.font = "14px sans-serif";
+      context.fillText("Gambar ilustrasi", 22, 782);
+      context.fillText("13 cm", 402, 269);
+      context.strokeStyle = "#e2e8f0";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.moveTo(416, 280);
+      context.lineTo(416, 410);
+      context.moveTo(407, 280);
+      context.lineTo(425, 280);
+      context.moveTo(407, 410);
+      context.lineTo(425, 410);
+      context.stroke();
+
+      const src = canvas.toDataURL("image/png");
+      const nextImage = await loadImageFromSrc(src);
+      if (revision !== mainImageRevisionRef.current) return;
+      if (!applyMainImageToWorkspace({ nextImage, nextImageName: PRACTICE_IMAGE_NAME })) return;
+      setMainImageSrc(src);
+      setHasTemporaryMainImage(true);
+      setPlanningProcedure("tka");
+      setPlanningSessions((current) => ({
+        ...current,
+        tka: { ...current.tka, tkaImageMode: "ap" },
+      }));
+      prepareSimpleWorkspaceAfterUpload();
+      setNotice("Contoh latihan dimuat. Pilih sisi kiri, lalu gunakan acuan 13 cm di gambar.");
+    } catch {
+      setNotice("Contoh gagal dimuat. Coba lagi.");
+    } finally {
+      practiceImageLoadingRef.current = false;
+      setPracticeImageLoading(false);
+    }
+  };
+
   const planningActions = {
+    openPracticeImage,
     upload: () => mainUploadInputRef.current?.click(),
     importJson: () => planningImportInputRef.current?.click(),
     addPhoto: () => canvasPhotoUploadInputRef.current?.click(),
@@ -27905,7 +28063,8 @@ export default function XrayCalibrationWorkspace({
     );
     const existingAnalysis = [...sameSideAnalyses]
       .reverse()
-      .find((item) => (item.mode || "full") === mode);
+      .find((item) => (item.mode || "full") === mode &&
+        Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation));
     if (existingAnalysis) {
       pendingHkaUpdateIdRef.current = null;
       handleToolChange("pan");
@@ -27923,9 +28082,7 @@ export default function XrayCalibrationWorkspace({
       .find(
         (item) =>
           (item.mode || "full") === "full" &&
-          item.hip &&
-          item.knee &&
-          item.ankle,
+          Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation),
       );
     if (mode === "jla" && !mechanicalAxis) {
       setNotice(
@@ -27958,16 +28115,16 @@ export default function XrayCalibrationWorkspace({
   };
   const matchesPlanningSide = (item) =>
     !item?.side || String(item.side).toLowerCase() === planningSession.side;
-  const sideHkaSets = hkaSets.filter(matchesPlanningSide);
+  const sideHkaSets = hkaSets.filter((item) =>
+    normalizeHkaSide(item.side) === normalizeHkaSide(planningSession.side),
+  );
   const sideLines = lines.filter(matchesPlanningSide);
   const sideAngles = angles.filter(matchesPlanningSide);
   const sideCircles = circles.filter(matchesPlanningSide);
   const completedMechanicalAxis = sideHkaSets.find(
     (item) =>
       (item.mode || "full") === "full" &&
-      item.hip &&
-      item.knee &&
-      item.ankle,
+      Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation),
   );
   const planningGuideProgress = (count, total) => ({
     current: Math.min(count, total),
@@ -27976,8 +28133,10 @@ export default function XrayCalibrationWorkspace({
   });
   const backPlanningDraftPoint = (kind) => {
     if (kind === "hka") {
-      const minimum = hkaInputMode === "jla" ? 3 : 0;
+      const minimum = hkaInputMode === "jla" ? jlaInitialReusedCountRef.current : 0;
       if (draftHkaPoints.length <= minimum) return;
+      setLandmarkCorrectionIndex(null);
+      setHkaPointError("");
       setDraftHkaPoints((points) => points.slice(0, -1));
       setNotice(getHkaDraftNotice(hkaInputMode, draftHkaPoints.length - 1));
     } else if (kind === "axis") {
@@ -28002,6 +28161,23 @@ export default function XrayCalibrationWorkspace({
       setNotice("Titik diameter terakhir dibatalkan. Pilih ulang titik di canvas.");
     }
   };
+  const pelvicCorrectionControls = {
+    correctionIndex: landmarkCorrectionIndex,
+    pointConfidence: draftPelvicAnalysisPoints.map((point) => point.confidence),
+    correctionConfidence: pelvicCorrectionConfidence,
+    onToggleCorrectionConfidence: () => setPelvicCorrectionConfidence((value) => value === "samar" ? "jelas" : "samar"),
+    onCorrectPoint: (index) => {
+      if (!draftPelvicAnalysisPoints[index]) return;
+      if (landmarkCorrectionIndex === null) landmarkCorrectionViewRef.current = viewRef.current;
+      setPelvicCorrectionConfidence(draftPelvicAnalysisPoints[index].confidence || "jelas");
+      setLandmarkCorrectionIndex(index);
+      focusGuidePoint("pelvicAnalysis", index);
+    },
+    onCancelCorrection: () => {
+      restoreLandmarkCorrectionView();
+      setLandmarkCorrectionIndex(null);
+    },
+  };
   const togglePelvicNextPointUncertain = () => {
     const next = !pelvicNextPointUncertainRef.current;
     pelvicNextPointUncertainRef.current = next;
@@ -28015,8 +28191,9 @@ export default function XrayCalibrationWorkspace({
   const planningHkaGuideState = (mode) => {
     const definition = getHkaModeDefinition(mode);
     const isActive = tool === "hkaAuto" && hkaInputMode === mode;
+    const reusedCount = mode === "jla" ? jlaInitialReusedCountRef.current : 0;
     const nextPoint = isActive
-      ? definition.points[draftHkaPoints.length]
+      ? definition.points[landmarkCorrectionIndex ?? draftHkaPoints.length]
       : null;
     return {
       active: isActive,
@@ -28028,7 +28205,22 @@ export default function XrayCalibrationWorkspace({
       })),
       ...(isActive
         ? {
-            pointCount: Math.max(0, draftHkaPoints.length - (mode === "jla" ? 3 : 0)),
+            pointCount: Math.max(0, draftHkaPoints.length - reusedCount),
+            reusedCount,
+            correctionIndex: landmarkCorrectionIndex,
+            pointError: hkaPointError,
+            onCorrectPoint: (index) => {
+              if (index < reusedCount || index >= draftHkaPoints.length) return;
+              landmarkCorrectionViewRef.current = viewRef.current;
+              setHkaPointError("");
+              setLandmarkCorrectionIndex(index);
+              focusGuidePoint("hkaAuto", index);
+            },
+            onCancelCorrection: () => {
+              restoreLandmarkCorrectionView();
+              setHkaPointError("");
+              setLandmarkCorrectionIndex(null);
+            },
             backPoint: () => backPlanningDraftPoint("hka"),
             onFocusPoint: (index) => focusGuidePoint("hkaAuto", index),
             activePoint: nextPoint
@@ -28091,7 +28283,7 @@ export default function XrayCalibrationWorkspace({
             required: true,
             action: () => startPlanningHka("knee-ap"),
             ...planningHkaGuideState("knee-ap"),
-            complete: sideHkaSets.some((item) => item.mode === "knee-ap"),
+            complete: sideHkaSets.some((item) => item.mode === "knee-ap" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation)),
             instruction: "Pilih titik hanya pada AP. Axis mekanikal estimasi, bukan HKA terukur.",
             guideView: "ap_tka_knee",
             guideSide: planningSession.side,
@@ -28104,7 +28296,7 @@ export default function XrayCalibrationWorkspace({
             action: () => startPlanningHka("full"),
             ...planningHkaGuideState("full"),
             complete: sideHkaSets.some(
-              (item) => (item.mode || "full") === "full",
+              (item) => (item.mode || "full") === "full" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation),
             ),
             instruction:
               "Tandai CFH, CK, lalu CA.",
@@ -28126,7 +28318,7 @@ export default function XrayCalibrationWorkspace({
               ? "3 axis point digunakan ulang"
               : "Selesaikan Mechanical Axis",
             ...planningHkaGuideState("jla"),
-            complete: sideHkaSets.some((item) => item.mode === "jla"),
+            complete: sideHkaSets.some((item) => item.mode === "jla" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation)),
             instruction:
               "Gunakan CFH/CK/CA; tambah MFC, LFC, MTP, LTP.",
             guideView: "ap_tka_long_leg",
@@ -28145,7 +28337,7 @@ export default function XrayCalibrationWorkspace({
             icon: PencilLine,
             action: () => startPlanningHka("fta"),
             ...planningHkaGuideState("fta"),
-            complete: sideHkaSets.some((item) => item.mode === "fta"),
+            complete: sideHkaSets.some((item) => item.mode === "fta" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation)),
             instruction: "Tandai Fem2, notch, Tib1 4 cm, dan Tib1 10 cm.",
             guideView: "ap_tka_long_leg",
             guideSide: planningSession.side,
@@ -28272,9 +28464,10 @@ export default function XrayCalibrationWorkspace({
                   onFocusPoint: addingPelvicLineId
                     ? undefined
                     : (index) => focusGuidePoint("pelvicAnalysis", index),
+                  ...(!addingPelvicLineId ? pelvicCorrectionControls : {}),
                   activePoint: addingPelvicLineId
                     ? pelvicLineAdditionGuideSteps[pelvicLineAdditionPoints.length]?.shortLabel || "Titik lengkap"
-                    : activePelvicLandmarksRef.current[draftPelvicAnalysisPoints.length]?.shortLabel || "Titik lengkap",
+                    : activePelvicLandmarksRef.current[landmarkCorrectionIndex ?? draftPelvicAnalysisPoints.length]?.shortLabel || "Titik lengkap",
                   liveProgress: addingPelvicLineId
                     ? planningGuideProgress(
                         pelvicLineAdditionPoints.length,
@@ -28284,7 +28477,7 @@ export default function XrayCalibrationWorkspace({
                         draftPelvicAnalysisPoints.length,
                         activePelvicLandmarksRef.current.length,
                       ),
-                  markNextPointUncertain: togglePelvicNextPointUncertain,
+                  markNextPointUncertain: landmarkCorrectionIndex === null ? togglePelvicNextPointUncertain : undefined,
                   nextPointUncertainArmed: pelvicNextPointUncertainArmed,
                 }
               : {}),
@@ -28292,8 +28485,10 @@ export default function XrayCalibrationWorkspace({
             instruction: addingPelvicLineId
               ? `Menandai ${PELVIC_ADDABLE_LINES.find((item) => item.id === addingPelvicLineId)?.label || "garis"} yang belum ada.`
               : pelvicAnalysisMode === "quick"
-                ? "Tandai 14 titik inti (LLD, Offset, CCD, FHD). Bisa lanjut ke Detailed untuk 12 titik tambahan."
-                : "Tandai 26 titik pelvis dan femur kanan/kiri.",
+                ? "Tandai 14 titik inti (LLD, Offset, CCD, FHD), lalu lengkapi titik Detailed yang tersisa."
+                : pelvicAnalysisMode === "continuation"
+                  ? `Lengkapi ${pelvicContinuationSteps.length} titik tambahan. Landmark yang sudah tersimpan tetap digunakan.`
+                  : "Tandai 26 titik pelvis dan femur kanan/kiri.",
             guideView: "ap_pelvis_cartoon",
             guideImage:
               "/images/jurnal-scheerlinck/fig3-mechanical-references.jpeg",
@@ -45336,6 +45531,8 @@ export default function XrayCalibrationWorkspace({
             onSession={updatePlanningSession}
             measurements={planningMeasurements}
             imageName={imageName}
+            practiceImage={imageName === PRACTICE_IMAGE_NAME}
+            practiceImageLoading={practiceImageLoading}
             hasImage={Boolean(image)}
             calibrated={hasCalibration}
             calibrationOpen={simpleCalibrationModalOpen}
@@ -45470,14 +45667,14 @@ export default function XrayCalibrationWorkspace({
                   >
                     {tool === "editPelvicLandmark" ? "Edit Landmark aktif — ketuk untuk selesai" : "Edit Landmark (geser titik)"}
                   </button>
-                  {pelvicAnalysisMode === "quick" &&
-                    lines.some((line) => Boolean(line.pelvicAnalysisId)) && (
+                  {pendingPelvicContinuation.length > 0 &&
+                    tool !== "pelvicAnalysis" && lines.some((line) => Boolean(line.pelvicAnalysisId)) && (
                       <button
                         type="button"
                         className="planning-inline-action"
                         onClick={continueToDetailedPelvicAnalysis}
                       >
-                        Lanjutkan ke Detailed (+12 titik)
+                        Lanjutkan ke Detailed (+{pendingPelvicContinuation.length} titik)
                       </button>
                     )}
                   {missingPelvicLines.length > 0 && (
@@ -45862,7 +46059,8 @@ export default function XrayCalibrationWorkspace({
               }
               if (key === "femoralOffsetDeg") {
                 const offset = Number(value);
-                if (!Number.isFinite(offset) || !activeTkaJointAngles) return;
+                if (value === "" || !Number.isFinite(offset) || !activeTkaJointAngles ||
+                    offset === (activeTkaJointAngles.femoralOffsetDeg ?? 0)) return;
                 setHkaSets((previous) => previous.map((item) => item.id === activeTkaJointAngles.id
                   ? { ...item, femoralOffsetDeg: clamp(offset, -15, 15), hidden: false } : item));
                 setLines((previous) => previous.filter((line) => line.tkaSourceId !== activeTkaJointAngles.id || !line.tkaCutRole));
@@ -53630,137 +53828,149 @@ export default function XrayCalibrationWorkspace({
       </AnimatePresence>
 
       {/* ── FLAGSHIP MODALS ── */}
-      <PreOpReportModal
-        isOpen={preOpReportModalOpen}
-        onClose={() => setPreOpReportModalOpen(false)}
-        procedure={planningProcedure}
-        measurementRows={measurementRows}
-        templateInventoryRows={templateInventoryRows}
-        hkaSets={hkaSets}
-        imageName={imageName}
-        selectedImplantLibraryItem={selectedImplantLibraryItem}
-        getCanvasSnapshot={createReportCanvasSnapshotRef.current}
-        getHkaMeasurementResult={getHkaMeasurementResult}
-        cupAssessment={savedCupAssessment}
-        tkaResectionPlan={planningProcedure === "tka" ? tkaResectionPlan : null}
-        tkaSizePredictions={planningProcedure === "tka" ? tkaSizePredictions : null}
-      />
+      {preOpReportModalOpen && (
+        <PreOpReportModal
+          isOpen={preOpReportModalOpen}
+          onClose={() => setPreOpReportModalOpen(false)}
+          procedure={planningProcedure}
+          measurementRows={measurementRows}
+          templateInventoryRows={templateInventoryRows}
+          hkaSets={hkaSets}
+          imageName={imageName}
+          selectedImplantLibraryItem={selectedImplantLibraryItem}
+          getCanvasSnapshot={createReportCanvasSnapshotRef.current}
+          getHkaMeasurementResult={getHkaMeasurementResult}
+          cupAssessment={savedCupAssessment}
+          tkaResectionPlan={planningProcedure === "tka" ? tkaResectionPlan : null}
+          tkaSizePredictions={planningProcedure === "tka" ? tkaSizePredictions : null}
+        />
+      )}
 
-      <PatientCaseManager
-        isOpen={patientCaseManagerOpen}
-        onClose={() => setPatientCaseManagerOpen(false)}
-        onNavigate={(target) => {
-          setPatientCaseManagerOpen(false);
-          if (target === "measurements") {
-            setCaseNavigationRequest({ target, id: Date.now() });
-            if (!isPlanningLayout) {
-              setActiveRightPanel("measure");
-              setSimpleMobilePanel("manager");
-            }
-          } else if (target === "templates") setLibraryModalOpen(true);
-          else if (target === "implants") openSimpleImplantTemplateOverlay();
-        }}
-        onOpenInTemplating={async (url, name) => {
-          if (image && !window.confirm("Ganti canvas dengan foto aktif? Simpan planning saat ini terlebih dahulu jika diperlukan.")) {
-            throw new Error("Canvas tidak diubah.");
-          }
-          const loaded = await loadImageFromCandidates(buildDriveImageCandidates(url));
-          const applied = applyMainImageToWorkspace({ nextImage: loaded.image, nextImageName: name, noticeText: "Foto aktif dimuat. Kalibrasi ulang sebelum mengukur." });
-          if (!applied) throw new Error("Gambar tidak dapat diterapkan ke canvas.");
-          if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-          objectUrlRef.current = null;
-          mainImageFileRef.current = null;
-          setMainImageSrc(loaded.src);
-          setHasTemporaryMainImage(false);
-          setPatientCaseManagerOpen(false);
-          if (isSimpleUiMode) openSimpleCalibrationModal();
-        }}
-        onLoadAsLayer={(url, layerName) => {
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.onload = () => {
-            const id = nextCutLayerIdRef.current;
-            nextCutLayerIdRef.current += 1;
-            const w = img.naturalWidth || img.width || modelWidth;
-            const h = img.naturalHeight || img.height || modelHeight;
-            setCutLayers((prev) => [
-              ...prev,
-              {
-                id,
-                kind: "upload",
-                image: img,
-                imageSrc: url,
-                name: layerName || `Compare #${id}`,
-                sourceX: 0,
-                sourceY: 0,
-                sourceWidth: w,
-                sourceHeight: h,
-                displayWidth: modelWidth,
-                displayHeight: modelHeight,
-                centerX: modelWidth / 2,
-                centerY: modelHeight / 2,
-                rotation: 0,
-                flipX: false,
-                flipY: false,
-                opacity: 0.45,
-                contrast: 100,
-                level: 100,
-                lockScale: false,
-                lockRotation: false,
-                hidden: false,
-                autoScaleFromCalibration: false,
-                rulerPxPerMm: null,
-                physicalSize: null,
-                physicalSizeLabel: "",
-                physicalWidthMm: null,
-                physicalHeightMm: null,
-                transparentWhiteBackground: false,
-              },
-            ]);
+      {patientCaseManagerOpen && (
+        <PatientCaseManager
+          isOpen={patientCaseManagerOpen}
+          onClose={() => setPatientCaseManagerOpen(false)}
+          onNavigate={(target) => {
             setPatientCaseManagerOpen(false);
-            setNotice(
-              `Layer "${layerName || `Compare #${id}`}" ditambahkan sebagai overlay perbandingan.`,
-            );
-          };
-          img.onerror = () =>
-            setNotice("Gagal memuat gambar kasus sebagai layer.");
-          img.src = url;
-        }}
-        currentSession={{
-          imageName,
-          measurementCount: measurementRows.length,
-          templateCount: templateInventoryRows.length,
-          hkaSummary: hkaSets
-            .map((h) => getHkaMeasurementResult(h))
-            .filter((r) => r?.absoluteDeviation !== null),
-          implant: selectedImplantLibraryItem,
-          cupAssessment: savedCupAssessment,
-          // All implant layers placed on canvas (may have multiple: femoral + tibial + insert, etc.)
-          implantLayers: cutLayers
-            .map((l) => l.implantLibraryItem)
-            .filter(Boolean)
-            .filter(
-              (item, idx, arr) =>
-                arr.findIndex((x) => x.id === item.id) === idx,
-            ),
-          snapshotFn: () => {
-            const c = createReportCanvasSnapshotRef.current?.("simpan kasus", {
-              exportScale: 0.5,
-            });
-            try {
-              return c ? c.toDataURL("image/jpeg", 0.6) : null;
-            } catch {
-              return null;
+            if (target === "measurements") {
+              setCaseNavigationRequest({ target, id: Date.now() });
+              if (!isPlanningLayout) {
+                setActiveRightPanel("measure");
+                setSimpleMobilePanel("manager");
+              }
+            } else if (target === "templates") setLibraryModalOpen(true);
+            else if (target === "implants") openSimpleImplantTemplateOverlay();
+          }}
+          onOpenInTemplating={async (url, name) => {
+            if (image && !window.confirm("Ganti canvas dengan foto aktif? Simpan planning saat ini terlebih dahulu jika diperlukan.")) {
+              throw new Error("Canvas tidak diubah.");
             }
-          },
-        }}
-      />
+            const loaded = await loadImageFromCandidates(buildDriveImageCandidates(url));
+            const applied = applyMainImageToWorkspace({ nextImage: loaded.image, nextImageName: name, noticeText: "Foto aktif dimuat. Kalibrasi ulang sebelum mengukur." });
+            if (!applied) throw new Error("Gambar tidak dapat diterapkan ke canvas.");
+            if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+            objectUrlRef.current = null;
+            mainImageFileRef.current = null;
+            setMainImageSrc(loaded.src);
+            setHasTemporaryMainImage(false);
+            setPatientCaseManagerOpen(false);
+            if (isSimpleUiMode) openSimpleCalibrationModal();
+          }}
+          onLoadAsLayer={(url, layerName) => {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => {
+              const id = nextCutLayerIdRef.current;
+              nextCutLayerIdRef.current += 1;
+              const w = img.naturalWidth || img.width || modelWidth;
+              const h = img.naturalHeight || img.height || modelHeight;
+              setCutLayers((prev) => [
+                ...prev,
+                {
+                  id,
+                  kind: "upload",
+                  image: img,
+                  imageSrc: url,
+                  name: layerName || `Compare #${id}`,
+                  sourceX: 0,
+                  sourceY: 0,
+                  sourceWidth: w,
+                  sourceHeight: h,
+                  displayWidth: modelWidth,
+                  displayHeight: modelHeight,
+                  centerX: modelWidth / 2,
+                  centerY: modelHeight / 2,
+                  rotation: 0,
+                  flipX: false,
+                  flipY: false,
+                  opacity: 0.45,
+                  contrast: 100,
+                  level: 100,
+                  lockScale: false,
+                  lockRotation: false,
+                  hidden: false,
+                  autoScaleFromCalibration: false,
+                  rulerPxPerMm: null,
+                  physicalSize: null,
+                  physicalSizeLabel: "",
+                  physicalWidthMm: null,
+                  physicalHeightMm: null,
+                  transparentWhiteBackground: false,
+                },
+              ]);
+              setPatientCaseManagerOpen(false);
+              setNotice(
+                `Layer "${layerName || `Compare #${id}`}" ditambahkan sebagai overlay perbandingan.`,
+              );
+            };
+            img.onerror = () =>
+              setNotice("Gagal memuat gambar kasus sebagai layer.");
+            img.src = url;
+          }}
+          onOpenProject={async (payload) => {
+            if (image && !window.confirm("Buka proyek kasus ini dan ganti kanvas yang sedang aktif?")) return;
+            await restorePlanningProject(payload);
+          }}
+          currentSession={{
+            projectFn: image ? buildPortablePlanningProject : null,
+            operativeSide: savedCupAssessment?.side || "",
+            imageName,
+            measurementCount: measurementRows.length,
+            templateCount: templateInventoryRows.length,
+            hkaSummary: hkaSets
+              .map((h) => getHkaMeasurementResult(h))
+              .filter((r) => r?.absoluteDeviation !== null),
+            implant: selectedImplantLibraryItem,
+            cupAssessment: savedCupAssessment,
+            // All implant layers placed on canvas (may have multiple: femoral + tibial + insert, etc.)
+            implantLayers: cutLayers
+              .map((l) => l.implantLibraryItem)
+              .filter(Boolean)
+              .filter(
+                (item, idx, arr) =>
+                  arr.findIndex((x) => x.id === item.id) === idx,
+              ),
+            snapshotFn: () => {
+              const c = createReportCanvasSnapshotRef.current?.("simpan kasus", {
+                exportScale: 0.5,
+              });
+              try {
+                return c ? c.toDataURL("image/jpeg", 0.6) : null;
+              } catch {
+                return null;
+              }
+            },
+          }}
+        />
+      )}
 
-      <TemplatingAnalytics
-        isOpen={wsAnalyticsOpen}
-        onClose={() => setWsAnalyticsOpen(false)}
-        cases={wsAnalyticsCases}
-      />
+      {wsAnalyticsOpen && (
+        <TemplatingAnalytics
+          isOpen={wsAnalyticsOpen}
+          onClose={() => setWsAnalyticsOpen(false)}
+          cases={wsAnalyticsCases}
+        />
+      )}
 
       {/* Cup Orientation Info Modal */}
       {cupInfoModalOpen &&

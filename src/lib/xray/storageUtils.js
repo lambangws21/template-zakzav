@@ -10,7 +10,7 @@ const IMPORTED_STORY_IDB_KEY = "pending";
 export function openImageIDB() {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") { reject(new Error("no idb")); return; }
-    const req = indexedDB.open(IMAGE_IDB_NAME, 3);
+    const req = indexedDB.open(IMAGE_IDB_NAME, 4);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       if (!db.objectStoreNames.contains(IMAGE_IDB_STORE)) {
@@ -18,6 +18,9 @@ export function openImageIDB() {
       }
       if (!db.objectStoreNames.contains(CUT_LAYER_IDB_STORE)) {
         db.createObjectStore(CUT_LAYER_IDB_STORE);
+      }
+      if (!db.objectStoreNames.contains("case_workspaces")) {
+        db.createObjectStore("case_workspaces");
       }
       if (!db.objectStoreNames.contains(IMPORTED_STORY_IDB_STORE)) {
         db.createObjectStore(IMPORTED_STORY_IDB_STORE);

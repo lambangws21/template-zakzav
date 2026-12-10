@@ -91,10 +91,12 @@ export function resolvePlanningRows(procedure, session, measurements) {
   return (PLANNING_METRICS[procedure] || []).map(([key, unit, detail]) => {
     const binding = session.bindings?.[key];
     const hasExplicitMetricSide = /\s[LR]$/.test(key);
-    const source = binding
-      ? measurements.find((item) => item.id === binding && item.unit === unit)
-      : measurements.find((item) => item.metric === key && item.unit === unit &&
-          (!item.side || hasExplicitMetricSide || item.side === session.side));
+    const boundSource = binding && measurements.find((item) =>
+      item.id === binding && item.unit === unit && Number.isFinite(item.value));
+    const candidates = measurements.filter((item) =>
+      item.metric === key && item.unit === unit && Number.isFinite(item.value) &&
+      (!item.side || item.side === "bilateral" || hasExplicitMetricSide || item.side === session.side));
+    const source = boundSource || candidates.find((item) => !item.estimated) || candidates[0];
     return {
       key, unit, detail, sourceId: source?.id || "",
       value: Number.isFinite(source?.value) ? source.value : null,

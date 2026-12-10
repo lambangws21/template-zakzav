@@ -7,7 +7,7 @@ const ts = require("typescript");
 const exported = {};
 const source = fs.readFileSync(path.join(__dirname, "../src/lib/planningWorkspace.js"), "utf8");
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: exported });
-const { measurementPresentation } = exported;
+const { measurementPresentation, resolvePlanningRows, capturePlanningInitial } = exported;
 
 test("only explicit landmark provenance enters a landmark group", () => {
   for (const group of ["tka", "hip", "foot"]) {
@@ -27,4 +27,25 @@ test("independent measurements retain distinct visual categories", () => {
     assert.equal(result.measurementKind, expected);
     assert.equal(result.landmarkGroup, null);
   }
+});
+
+test("Hip baseline includes the bilateral LLD from the selected side workflow", () => {
+  const rows = resolvePlanningRows("hip", { side: "left" }, [
+    { id: "line:1", metric: "LLD", unit: "mm", side: "bilateral", value: 7.4 },
+  ]);
+  assert.equal(capturePlanningInitial(rows).values.LLD, 7.4);
+});
+
+test("TKA prefers same-side measured values, with support for intentional estimate bindings", () => {
+  const entries = [
+    { id: "ap", metric: "mLDFA", unit: "deg", side: "left", value: 88, estimated: true },
+    { id: "right", metric: "mLDFA", unit: "deg", side: "right", value: 86 },
+    { id: "long", metric: "mLDFA", unit: "deg", side: "left", value: 84 },
+  ];
+  const resolve = (binding) => resolvePlanningRows("tka", {
+    side: "left", bindings: { mLDFA: binding },
+  }, entries).find((row) => row.key === "mLDFA");
+  assert.equal(resolve().sourceId, "long");
+  assert.equal(resolve("deleted").sourceId, "long");
+  assert.equal(resolve("ap").sourceId, "ap");
 });

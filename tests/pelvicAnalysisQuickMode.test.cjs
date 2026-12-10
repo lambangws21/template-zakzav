@@ -23,6 +23,7 @@ const {
   PELVIC_CONTINUATION_LANDMARK_KEYS,
   PELVIC_ADDABLE_LINES,
   getPelvicLandmarkSet,
+  getPendingPelvicContinuation,
   getMissingPelvicLines,
   buildPelvicAnalysisMeasurements,
 } = moduleExports;
@@ -262,4 +263,14 @@ test("getMissingPelvicLines returns nothing once every landmark is present", () 
     confidence: "jelas",
   }));
   assert.equal(getMissingPelvicLines(seeded).length, 0);
+});
+
+test("continuation prompts only for missing detailed landmarks after partial edits or reload", () => {
+  const quick = Array.from(PELVIC_QUICK_LANDMARK_KEYS, (key) => ({ key }));
+  const detailed = Array.from(PELVIC_CONTINUATION_LANDMARK_KEYS);
+  assert.equal(getPendingPelvicContinuation(quick.slice(1)).length, 0);
+  assert.deepEqual(Array.from(getPendingPelvicContinuation([
+    ...quick, { key: detailed[0] }, { key: detailed[0] }, { key: detailed[4] },
+  ]), (item) => item.key), detailed.filter((_, index) => index !== 0 && index !== 4));
+  assert.equal(getPendingPelvicContinuation([...quick, ...detailed.map((key) => ({ key }))]).length, 0);
 });

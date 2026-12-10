@@ -15,6 +15,9 @@ const PATIENT_CASES_HEADERS = [
     "cupAssessmentJson",
     "postOpPhotosJson",
     "prePhotosJson",
+    "preOpComponentsJson",
+    "patientRecordId", "operativeSide", "plannedOperationDate",
+    "preOpUpdatedAt", "prePhotosUpdatedAt", "postOpPhotosUpdatedAt",
   ];
 
 const IMPLANT_SUBMISSION_SHEET = "ImplantUsageSubmissions";
@@ -1864,6 +1867,8 @@ function ensureSheetByName_(sheetName, headers) {
 }
 
 function ensureHeaders_(sheet, headers) {
+  const columns = sheet.getMaxColumns();
+  if (columns < headers.length) sheet.insertColumnsAfter(columns, headers.length - columns);
   const headerRange = sheet.getRange(1, 1, 1, headers.length);
   const currentHeaders = headerRange.getValues()[0];
   const isDifferent = headers.some(function (header, index) {
@@ -2121,12 +2126,19 @@ function readPatientCases_() {
       operationDate: String(row[14] || ""),
       actualImplantLabel: String(row[15] || ""),
       actualSizeNum: actualSizeRaw !== "" && actualSizeRaw !== null ? Number(actualSizeRaw) || null : null,
-      postOpHka: postOpHkaRaw !== "" && postOpHkaRaw !== null ? Number(postOpHkaRaw) || null : null,
+      postOpHka: postOpHkaRaw !== "" && postOpHkaRaw !== null ? Number(postOpHkaRaw) : null,
       postOpNotes: String(row[18] || ""),
       postOpUpdatedAt: String(row[19] || ""),
       cupAssessmentJson: String(row[20] || ""),
       postOpPhotosJson: String(row[21] || ""),
       prePhotosJson: String(row[22] || "[]"),
+      preOpComponentsJson: String(row[23] || "{}"),
+      patientRecordId: String(row[24] || ""),
+      operativeSide: String(row[25] || ""),
+      plannedOperationDate: String(row[26] || ""),
+      preOpUpdatedAt: String(row[27] || ""),
+      prePhotosUpdatedAt: String(row[28] || ""),
+      postOpPhotosUpdatedAt: String(row[29] || ""),
     };
   }).filter(function (item) { return item.id; });
 }
@@ -2189,6 +2201,11 @@ function createPatientCase_(payload) {
     String(data.cupAssessmentJson || ""),
     "[]",
     "[]",
+    String(data.preOpComponentsJson || "{}"),
+    String(data.patientRecordId || "").replace(/^=/, "'="),
+    /^(left|right)$/.test(data.operativeSide) ? data.operativeSide : "",
+    /^\d{4}-\d{2}-\d{2}$/.test(data.plannedOperationDate) ? data.plannedOperationDate : "",
+    String(data.preOpUpdatedAt || ""), "", "",
   ];
   sheet.appendRow(row);
 
@@ -2215,24 +2232,32 @@ function updatePatientCase_(payload) {
   var data = (payload && payload.data && typeof payload.data === "object") ? payload.data : (payload || {});
   var now = isoNow_();
 
+  var previousPostOp = JSON.stringify(row.slice(14, 19));
+
   // Pre-op fields (editable from EditCaseModal)
   if (data.patientName !== undefined) row[2] = String(data.patientName || "");
   if (data.procedure !== undefined) row[3] = String(data.procedure || "");
   if (data.notes !== undefined) row[4] = String(data.notes || "");
   if (data.implantLabel !== undefined) row[9] = String(data.implantLabel || "");
-  if (data.preOpSizeNum !== undefined && data.preOpSizeNum !== null && data.preOpSizeNum !== "") {
-    row[13] = Number(data.preOpSizeNum);
+  if (data.preOpSizeNum !== undefined) {
+    row[13] = data.preOpSizeNum === null || data.preOpSizeNum === "" ? "" : Number(data.preOpSizeNum);
   }
+  if (data.preOpComponentsJson !== undefined) row[23] = String(data.preOpComponentsJson || "{}");
+  else if (data.preOpComponents && typeof data.preOpComponents === "object") row[23] = JSON.stringify(data.preOpComponents);
   if (data.operationDate !== undefined) row[14] = String(data.operationDate || "");
   if (data.actualImplantLabel !== undefined) row[15] = String(data.actualImplantLabel || "");
-  if (data.actualSizeNum !== undefined && data.actualSizeNum !== null && data.actualSizeNum !== "") {
-    row[16] = Number(data.actualSizeNum);
+  if (data.actualSizeNum !== undefined) {
+    row[16] = data.actualSizeNum === null || data.actualSizeNum === "" ? "" : Number(data.actualSizeNum);
   }
-  if (data.postOpHka !== undefined && data.postOpHka !== null && data.postOpHka !== "") {
-    row[17] = Number(data.postOpHka);
+  if (data.postOpHka !== undefined) {
+    row[17] = data.postOpHka === null || data.postOpHka === "" ? "" : Number(data.postOpHka);
   }
   if (data.postOpNotes !== undefined) row[18] = String(data.postOpNotes || "");
-  row[19] = now;
+  if (JSON.stringify(row.slice(14, 19)) !== previousPostOp) row[19] = now;
+  if (data.preOpUpdatedAt) row[27] = String(data.preOpUpdatedAt);
+  if (data.patientRecordId !== undefined) row[24] = String(data.patientRecordId || "").replace(/^=/, "'=");
+  if (data.operativeSide !== undefined) row[25] = /^(left|right)$/.test(data.operativeSide) ? data.operativeSide : "";
+  if (data.plannedOperationDate !== undefined) row[26] = /^\d{4}-\d{2}-\d{2}$/.test(data.plannedOperationDate) ? data.plannedOperationDate : "";
   // cupAssessmentJson (row[20]) tidak diupdate di sini — diset saat createCase
 
   // Upload foto post-op ke Drive, simpan URL-nya (bukan dataURL mentah)
@@ -2255,7 +2280,9 @@ function updatePatientCase_(payload) {
         photoUrls.push(photoSrc); // sudah URL Drive, pertahankan
       }
     }
-    row[21] = JSON.stringify(photoUrls);
+    var postPhotoJson = JSON.stringify(photoUrls);
+    if (postPhotoJson !== String(row[21] || "[]")) row[29] = now;
+    row[21] = postPhotoJson;
   }
 
   // Upload foto pre-op tambahan ke Drive, simpan URL-nya (bukan dataURL mentah)
@@ -2276,7 +2303,9 @@ function updatePatientCase_(payload) {
         prePhotoUrls.push(prePhotoSrc); // sudah URL Drive, pertahankan
       }
     }
-    row[22] = JSON.stringify(prePhotoUrls);
+    var prePhotoJson = JSON.stringify(prePhotoUrls);
+    if (prePhotoJson !== String(row[22] || "[]")) row[28] = now;
+    row[22] = prePhotoJson;
   }
 
   sheet.getRange(rowIndex, 1, 1, PATIENT_CASES_HEADERS.length).setValues([row]);
@@ -2284,7 +2313,9 @@ function updatePatientCase_(payload) {
     ok: true,
     status: "success",
     id: id,
-    postOpUpdatedAt: now,
+    postOpUpdatedAt: String(row[19] || ""),
+    postOpPhotosUpdatedAt: String(row[29] || ""),
+    prePhotosUpdatedAt: String(row[28] || ""),
     postOpPhotosJson: String(row[21] || "[]"),
     prePhotosJson: String(row[22] || "[]"),
   };

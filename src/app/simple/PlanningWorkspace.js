@@ -73,7 +73,7 @@ import { isImplantLibraryItemVisible } from "@/lib/digitalTemplating/implantLibr
 import { HIP_LEGEND_ITEMS } from "@/lib/xray/pelvicAnalysis";
 import { isGroupablePlanningKey } from "@/lib/xray/planningGroups";
 import styles from "./PlanningWorkspace.module.css";
-import MobileTkaLandmarkGuide from "./MobileTkaLandmarkGuide";
+import MobileTkaLandmarkGuide, { LandmarkPointReview } from "./MobileTkaLandmarkGuide";
 import CanvasOverlapPicker from "./CanvasOverlapPicker";
 import PlanningGroupLog from "./PlanningGroupLog";
 import { GuideContent } from "@/components/LandmarkGuide";
@@ -347,6 +347,8 @@ export default function PlanningWorkspace({
   onSession,
   measurements,
   imageName,
+  practiceImage = false,
+  practiceImageLoading = false,
   hasImage,
   calibrated,
   calibrationOpen,
@@ -528,6 +530,8 @@ export default function PlanningWorkspace({
         ...row,
         ...measurementPresentation(sourceMeasurement),
         measurementMode: sourceMeasurement?.measurementMode || null,
+        sourceHkaId: sourceMeasurement?.sourceHkaId ?? null,
+        estimated: Boolean(sourceMeasurement?.estimated),
         sourceKind: String(sourceMeasurement?.id || "").split(":")[0] || null,
       };
     });
@@ -593,7 +597,7 @@ export default function PlanningWorkspace({
                               <span>Awal {formatPlanningValue(row.initial, row.unit)} · Rencana {formatPlanningValue(planned, row.unit)}</span>
                             )}
                             <span className={styles.metricStatus} data-tone={planningStatus.tone}>
-                              {planningStatus.label === "Measured" ? "Terukur" : planningStatus.label === "On target" ? "Sesuai target" : "Tinjau"}
+                              {row.estimated ? "Estimasi" : planningStatus.label === "Measured" ? "Terukur" : planningStatus.label === "On target" ? "Sesuai target" : "Tinjau"}
                             </span>
                           </span>
                         </button>
@@ -1494,7 +1498,7 @@ export default function PlanningWorkspace({
       return;
     }
     if (isCompactLayout) {
-      setMetricEditor(activeMeasurementRow?.key ?? null);
+      setMetricEditor(activeMeasurementRow?.sourceHkaId != null ? null : activeMeasurementRow?.key ?? null);
       if (hasSelection) {
         setFocus(false);
         setExpanded(false);
@@ -1509,11 +1513,11 @@ export default function PlanningWorkspace({
     setLogOpen(!selectedLayer);
     // Select on the canvas without opening a blocking editor; the log still offers Edit.
     setMetricEditor(
-      selectedLayer || isGroupablePlanningKey(activeMeasurementRow?.sourceId)
+      selectedLayer || activeMeasurementRow?.sourceHkaId != null || isGroupablePlanningKey(activeMeasurementRow?.sourceId)
         ? null
         : activeMeasurementRow?.key ?? null,
     );
-  }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, isCompactLayout, hasSelection, selectedLayer?.id, selectedGroupMemberKey]);
+  }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, activeMeasurementRow?.sourceHkaId, isCompactLayout, hasSelection, selectedLayer?.id, selectedGroupMemberKey]);
   const canProceed = hasImage && calibrated && Boolean(session.side);
   const completedSteps = getCompletedPlanningSteps(session, canProceed);
   const firstIncompleteStep = reference.workflow.findIndex(
@@ -1556,8 +1560,9 @@ export default function PlanningWorkspace({
     analysisTools.find((item) => item.active && !item.complete) ||
     activeAnalysisItem;
   const guideSteps = guideItem?.guideSteps || [];
+  const guideDisplayIndex = guideItem?.correctionIndex ?? guideStepIndex;
   const guideStep =
-    guideSteps[Math.min(guideStepIndex, Math.max(0, guideSteps.length - 1))] ||
+    guideSteps[Math.min(guideDisplayIndex, Math.max(0, guideSteps.length - 1))] ||
     null;
   const guideSummary = ANALYSIS_GUIDE_SUMMARIES[guideItem?.id] || {
     purpose: guideItem?.instruction || "Ikuti landmark pada gambar X-ray.",
@@ -1763,6 +1768,7 @@ export default function PlanningWorkspace({
     setMoreOpen(false);
     action?.();
   };
+  const openReportExport = () => activate(() => setExportOpen(true));
   const runCalibrated = (action) => {
     setSheet(null);
     setMoreOpen(false);
@@ -2091,7 +2097,7 @@ export default function PlanningWorkspace({
                           icon={FileUp}
                           onClick={() => activate(actions.importJson)}
                         >
-                          Upload JSON
+                          Buka proyek (JSON)
                         </Action>
                         <Action
                           icon={CloudUpload}
@@ -2641,37 +2647,30 @@ export default function PlanningWorkspace({
                       <div className={styles.buttonGrid}>
                         <Action
                           icon={FileText}
-                          onClick={() => activate(actions.report)}
+                          onClick={openReportExport}
                           disabled={!hasImage}
                         >
-                          Create Report
+                          Ekspor laporan
                         </Action>
                         <Action
-                          icon={Download}
+                          icon={Save}
                           onClick={actions.saveLocal}
                           disabled={!hasImage}
                         >
-                          Save locally
+                          Simpan proyek
                         </Action>
                         <Action
                           icon={FileUp}
                           onClick={actions.importJson}
                         >
-                          Upload JSON
+                          Buka proyek (JSON)
                         </Action>
                         <Action
                           icon={CloudUpload}
                           onClick={() => activate(actions.saveCloud)}
                           disabled={!hasImage}
                         >
-                          Save to cloud
-                        </Action>
-                        <Action
-                          icon={ImagePlus}
-                          onClick={actions.snapshot}
-                          disabled={!hasImage}
-                        >
-                          Snapshot PNG
+                          Google Drive
                         </Action>
                       </div>
                     </>
@@ -2698,12 +2697,12 @@ export default function PlanningWorkspace({
           }
           onClick={() =>
             session.step === 5
-              ? activate(actions.report)
+              ? openReportExport()
               : finishStep(session.step)
           }
         >
           {session.step === 5
-            ? "Create Report"
+            ? "Ekspor laporan"
             : session.step === 3
               ? "Masukkan implant"
               : "Selesai & Lanjut"}
@@ -2978,9 +2977,9 @@ export default function PlanningWorkspace({
         <Action
           icon={FileText}
           disabled={!hasImage}
-          onClick={() => activate(actions.report)}
+          onClick={openReportExport}
         >
-          Create Report
+          Ekspor laporan
         </Action>
       </div>
     </>
@@ -3175,7 +3174,7 @@ export default function PlanningWorkspace({
           onClick={() => activate(actions.importJson)}
         >
           <span className={styles.fileShortcutIcon} aria-hidden="true"><FileUp size={16} /></span>
-          <span>Upload JSON project</span>
+          <span>Buka proyek (JSON)</span>
         </button>
         <button
           type="button"
@@ -3191,20 +3190,26 @@ export default function PlanningWorkspace({
           onClick={() => activate(actions.saveLocal)}
         >
           <Save size={16} />
-          Simpan
+          Simpan proyek
         </button>
         <button
           type="button"
           disabled={!hasImage}
-          onClick={() => {
-            setExportOpen(true);
-            setSheet(null);
-            setMoreOpen(false);
-          }}
+          onClick={openReportExport}
         >
           <Download size={16} />
-          Ekspor
+          Ekspor laporan
         </button>
+        {actions.saveCloud && (
+          <button
+            type="button"
+            disabled={!hasImage}
+            onClick={() => activate(actions.saveCloud)}
+          >
+            <CloudUpload size={16} />
+            Google Drive
+          </button>
+        )}
       </section>
       <section>
         <strong>Aplikasi</strong>
@@ -3683,18 +3688,19 @@ export default function PlanningWorkspace({
           <Action
             icon={Save}
             className={styles.saveAction}
+            title="Simpan proyek (JSON)"
             disabled={!hasImage}
             onClick={() => activate(actions.saveLocal)}
           >
-            Simpan
+            Simpan proyek
           </Action>
           <Action
             icon={Download}
             className={styles.primaryAction}
             disabled={!hasImage}
-            onClick={() => setExportOpen(true)}
+            onClick={openReportExport}
           >
-            Ekspor
+            Ekspor laporan
           </Action>
           <div className={styles.moreAnchor}>
             <Action
@@ -3799,7 +3805,7 @@ export default function PlanningWorkspace({
                       ? "Mulai HIP Planning"
                       : "Mulai TKA Planning"}
                 </span>
-                <strong>2 langkah awal</strong>
+                <strong>{session.side ? "Langkah 2 · Kalibrasi" : "Langkah 1 · Pilih sisi"}</strong>
               </header>
               {tkaModeSelector}
               <ol>
@@ -3871,6 +3877,7 @@ export default function PlanningWorkspace({
                   Buka kalibrasi
                 </Action>
               )}
+              {practiceImage && <small className={styles.startHint}>Latihan lutut kiri. Untuk kalibrasi, ikuti acuan 13 cm di gambar.</small>}
               <small className={styles.startHint}>
                 {procedure === "foot"
                   ? "Setelah kalibrasi, wizard 12 titik Hallux terbuka pada langkah analisis."
@@ -4008,8 +4015,17 @@ export default function PlanningWorkspace({
                       Offset femur (estimasi)
                       <span>
                         <input type="number" min="-15" max="15" step="0.5"
-                          value={alignmentSettings.femoralOffsetDeg ?? 0}
-                          onChange={(event) => onAlignmentSetting?.("femoralOffsetDeg", event.target.value)} />
+                          key={alignmentSettings.femoralOffsetDeg}
+                          defaultValue={alignmentSettings.femoralOffsetDeg ?? 0}
+                          onBlur={(event) => {
+                            const current = alignmentSettings.femoralOffsetDeg ?? 0;
+                            const { value } = event.currentTarget;
+                            const offset = Number(value);
+                            if (value !== "" && Number.isFinite(offset) && offset >= -15 && offset <= 15) {
+                              if (offset !== current) onAlignmentSetting?.("femoralOffsetDeg", offset);
+                            } else event.currentTarget.value = String(current);
+                          }}
+                          onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
                         deg
                       </span>
                       <small>Default 5° (Bradbury 2025)</small>
@@ -4259,7 +4275,8 @@ export default function PlanningWorkspace({
                   <small>{guideItem.liveProgress.label}</small>
                 </div>
               )}
-              {guideItem.active && guideItem.pointCount > 0 && guideItem.backPoint && (
+              <LandmarkPointReview guide={guideItem} />
+              {guideItem.active && guideItem.pointCount > 0 && guideItem.backPoint && guideItem.correctionIndex == null && (
                 <button
                   type="button"
                   className={styles.guideBackButton}
@@ -4365,21 +4382,21 @@ export default function PlanningWorkspace({
                       <Action
                         icon={ChevronLeft}
                         aria-label="Landmark sebelumnya"
-                        disabled={guideStepIndex === 0}
+                        disabled={guideItem.correctionIndex != null || guideStepIndex === 0}
                         onClick={() =>
                           setGuideStepIndex((index) => Math.max(0, index - 1))
                         }
                       />
                       <span>
                         <small>
-                          Landmark {guideStepIndex + 1}/{guideSteps.length}
+                          {guideItem.correctionIndex != null ? "Koreksi landmark" : `Landmark ${guideStepIndex + 1}/${guideSteps.length}`}
                         </small>
                         <strong>{guideStep.label}</strong>
                       </span>
                       <Action
                         icon={ChevronRight}
                         aria-label="Landmark berikutnya"
-                        disabled={guideStepIndex >= guideSteps.length - 1}
+                        disabled={guideItem.correctionIndex != null || guideStepIndex >= guideSteps.length - 1}
                         onClick={() =>
                           setGuideStepIndex((index) =>
                             Math.min(guideSteps.length - 1, index + 1),
@@ -4392,7 +4409,7 @@ export default function PlanningWorkspace({
                     <div className={styles.guideCurrentStep}>
                       <div>
                         <span>
-                          Langkah {guideStepIndex + 1} dari {guideSteps.length}
+                          {guideItem.correctionIndex != null ? "Pilih posisi baru di kanvas" : `Langkah ${guideStepIndex + 1} dari ${guideSteps.length}`}
                         </span>
                         {guideStep.side && (
                           <em data-side={guideStep.side}>
@@ -4469,10 +4486,23 @@ export default function PlanningWorkspace({
             <div className={styles.emptyCanvas}>
               <ImagePlus size={32} />
               <h2>{reference.fullLabel}</h2>
-              <p>Upload X-ray untuk membuka kalibrasi dan alat planning.</p>
-              <Action icon={ImagePlus} onClick={actions.upload}>
-                Upload X-ray
-              </Action>
+              <p>Pilih sisi dan kalibrasi skala untuk memulai pengukuran.</p>
+              <div className={styles.emptyCanvasActions}>
+                <Action icon={ImagePlus} onClick={actions.upload} disabled={practiceImageLoading}>
+                  Upload X-ray
+                </Action>
+                {actions.openPracticeImage && (
+                  <Action icon={Play} onClick={actions.openPracticeImage} disabled={practiceImageLoading}>
+                    {practiceImageLoading ? "Memuat contoh…" : "Coba dengan contoh"}
+                  </Action>
+                )}
+              </div>
+            </div>
+          )}
+          {canProceed && !guideItem && !displayedMeasurementRows.some((row) => row.measurementKind !== "ruler") && (
+            <div className={styles.firstMeasurement}>
+              <span>{practiceImage ? "Latihan · " : ""}Langkah 3 · Buat pengukuran pertama</span>
+              <Action icon={Ruler} onClick={() => setSheet("tools")}>Buka alat ukur</Action>
             </div>
           )}
           <div className={styles.viewTools}>
@@ -4756,8 +4786,8 @@ export default function PlanningWorkspace({
                 aria-label="Tambah foto ke canvas" title="Tambah foto ke canvas"
                 onClick={() => activate(actions.addPhoto)} />
               <Action icon={FileText} disabled={!hasImage}
-                aria-label="Buat laporan" title="Buat laporan"
-                onClick={() => activate(actions.report)} />
+                aria-label="Ekspor laporan" title="Ekspor laporan"
+                onClick={openReportExport} />
               <Action
                 icon={ChevronUp}
                 className={`${styles.expandToggle} ${expanded ? styles.expandToggleOpen : ""}`}
@@ -4868,6 +4898,10 @@ export default function PlanningWorkspace({
                     <Action
                       key={item.id}
                       icon={item.icon}
+                      active={item.active}
+                      aria-pressed={Boolean(item.active)}
+                      disabled={item.available === false}
+                      title={item.available === false ? item.progress : undefined}
                       onClick={() => openAnalysisGuide(item)}
                     >
                       {item.label}
@@ -5163,56 +5197,35 @@ export default function PlanningWorkspace({
             className={`${styles.modalPanel} ${styles.exportPanel}`}
             role="dialog"
             aria-modal="true"
-            aria-label="Ekspor perencanaan"
+            aria-labelledby="simple-export-title"
           >
             <header>
-              <div>
-                <small>Keluaran</small>
-                <h2>Ekspor Perencanaan</h2>
-              </div>
+              <h2 id="simple-export-title">Ekspor laporan</h2>
               <Action
                 icon={X}
                 aria-label="Tutup ekspor"
                 onClick={() => setExportOpen(false)}
               />
             </header>
-            <p>Pilih format keluaran yang dibutuhkan untuk kasus ini.</p>
+            <p>Pilih PDF untuk laporan atau PNG untuk gambar kanvas.</p>
             <div className={styles.exportOptions}>
-              <Action
-                icon={ImagePlus}
-                onClick={() => {
-                  actions.snapshot?.();
-                  setExportOpen(false);
-                }}
-              >
-                Snapshot PNG
-              </Action>
               <Action
                 icon={FileText}
                 onClick={() => {
-                  actions.report?.();
                   setExportOpen(false);
+                  actions.report?.();
                 }}
               >
                 Laporan PDF
               </Action>
               <Action
-                icon={Save}
+                icon={ImagePlus}
                 onClick={() => {
-                  actions.saveLocal?.();
                   setExportOpen(false);
+                  actions.snapshot?.();
                 }}
               >
-                Proyek (JSON)
-              </Action>
-              <Action
-                icon={CloudUpload}
-                onClick={() => {
-                  actions.saveCloud?.();
-                  setExportOpen(false);
-                }}
-              >
-                Google Drive
+                Gambar PNG
               </Action>
             </div>
           </section>
