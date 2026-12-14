@@ -3,6 +3,20 @@ const assert = require("node:assert/strict");
 
 const sizing = import("../src/lib/preOpSizing.mjs");
 
+test("maps catalog sizes to their components, including an insert with a tibial label", async () => {
+  const { getCatalogComponentSizes } = await sizing;
+  const items = [
+    { type: "knee", label: "Femoral AP", size: 5 },
+    { type: "knee", label: "Tibial baseplate", size: "B" },
+    { type: "knee", label: "Tibial PE Insert", size: 11 },
+    { type: "stem", label: "Avenir AP", size: 4 },
+    { type: "cup", label: "Cup AP Size 54" },
+    { type: "cup", label: "Acetabular Cup Template Sheet", size: "46-60" },
+  ];
+  assert.deepEqual(getCatalogComponentSizes(items, "tka"), { femoral: "5", tibial: "B", insert: "11" });
+  assert.deepEqual(getCatalogComponentSizes(items, "tha"), { stem: "4", cup: "54" });
+});
+
 test("normalizes hyphen variants and parses inclusive size ranges", async () => {
   const { normalizeSizeValue, parseSizeSelection } = await sizing;
   assert.equal(normalizeSizeValue(" 2 – 3 "), "2-3");

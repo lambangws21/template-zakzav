@@ -152,3 +152,32 @@ export function compareActualToSelection(selection, actualValue) {
   const diff = actual - selection.value;
   return { inRange: false, diff, label: null };
 }
+
+export function getCatalogComponentSizes(items, procType) {
+  const sizes = {};
+  items.forEach((item) => {
+    if (item.type && !["knee", "cup", "stem", "hip"].includes(item.type)) return;
+    const description = `${item.label || ""} ${item.component || ""} ${item.role || ""} ${item.type || ""}`.toLowerCase();
+    const rawSize = item.size;
+    const exactSize = Number.isFinite(rawSize) || /^[a-z0-9]+(?:[ .\-–—][a-z0-9]+)*$/i.test(normalizeSizeValue(rawSize));
+    const labelSize = String(item.label || "").match(/\bsize\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?)\b/i)?.[1];
+    const size = exactSize ? normalizeSizeValue(rawSize) : labelSize ? normalizeSizeValue(labelSize) : "";
+    if (!size || /\bruler\b/i.test(size) || parseSizeSelection(size)?.kind === "range") return;
+
+    if (procType === "tka") {
+      if (/\b(insert|polyethylene|liner)\b/.test(description)) sizes.insert = size;
+      else if (/\bfemoral\b/.test(description)) sizes.femoral = size;
+      else if (/\b(tibial|tibia|baseplate|tray)\b/.test(description)) sizes.tibial = size;
+      return;
+    }
+
+    if (procType === "tha" || procType === "hemi") {
+      if (/\bstem\b/.test(description)) sizes.stem = size;
+      else if (/\b(bipolar|head)\b/.test(description) && procType === "hemi") sizes.head = size;
+      else if (/\b(cup|acetabular)\b/.test(description) && procType === "tha") sizes.cup = size;
+      else if (/\bfemoral head\b/.test(description) && procType === "tha") sizes.head = size;
+    }
+  });
+
+  return sizes;
+}

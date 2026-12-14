@@ -17,7 +17,7 @@ const PATIENT_CASES_HEADERS = [
   "prePhotosJson",
   "preOpComponentsJson",
   "patientRecordId", "operativeSide", "plannedOperationDate",
-  "preOpUpdatedAt", "prePhotosUpdatedAt", "postOpPhotosUpdatedAt",
+  "preOpUpdatedAt", "prePhotosUpdatedAt", "postOpPhotosUpdatedAt", "planningSummaryJson",
 ];
 
 const IMPLANT_SUBMISSION_SHEET = "ImplantUsageSubmissions";
@@ -2139,6 +2139,7 @@ function readPatientCases_() {
       preOpUpdatedAt: String(row[27] || ""),
       prePhotosUpdatedAt: String(row[28] || ""),
       postOpPhotosUpdatedAt: String(row[29] || ""),
+      planningSummaryJson: String(row[30] || ""),
     };
   }).filter(function (item) { return item.id; });
 }
@@ -2206,6 +2207,7 @@ function createPatientCase_(payload) {
     /^(left|right)$/.test(data.operativeSide) ? data.operativeSide : "",
     /^\d{4}-\d{2}-\d{2}$/.test(data.plannedOperationDate) ? data.plannedOperationDate : "",
     String(data.preOpUpdatedAt || ""), "", "",
+    String(data.planningSummaryJson || ""),
   ];
   sheet.appendRow(row);
 
@@ -2242,6 +2244,7 @@ function updatePatientCase_(payload) {
   if (data.preOpSizeNum !== undefined) {
     row[13] = data.preOpSizeNum === null || data.preOpSizeNum === "" ? "" : Number(data.preOpSizeNum);
   }
+  if (data.planningSummaryJson !== undefined) row[30] = String(data.planningSummaryJson || "");
   if (data.preOpComponentsJson !== undefined) row[23] = String(data.preOpComponentsJson || "{}");
   else if (data.preOpComponents && typeof data.preOpComponents === "object") row[23] = JSON.stringify(data.preOpComponents);
   if (data.operationDate !== undefined) row[14] = String(data.operationDate || "");

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import PlanningCupControls from "./PlanningCupControls";
+import PlanningThaOrientation from "./PlanningThaOrientation";
+import PlanningStemOrientation from "./PlanningStemOrientation";
+import { leftCupPreset } from "@/lib/leftCupPreset";
+import { getCatalogComponentSizes } from "@/lib/preOpSizing.mjs";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -42,6 +48,7 @@ import {
   Move,
   PanelLeftClose,
   PanelRightClose,
+  PanelRightOpen,
   PencilLine,
   Play,
   Plus,
@@ -50,6 +57,7 @@ import {
   Save,
   Scissors,
   Search,
+  Settings2,
   SlidersHorizontal,
   Sun,
   Moon,
@@ -203,6 +211,9 @@ function getCupType(item) {
   return signature.includes("bipolar") ? "Bipolar" : "THR";
 }
 
+const WorkspaceCupSettings = dynamic(() => import("@/components/zakzav-cup/WorkspaceCupSettings"), { ssr: false });
+const WorkspaceThaSettings = dynamic(() => import("@/components/zakzav-cup/WorkspaceThaSettings"), { ssr: false });
+
 function Action({ icon: Icon, children, active, className = "", ...props }) {
   return (
     <button
@@ -351,6 +362,8 @@ export default function PlanningWorkspace({
   practiceImageLoading = false,
   hasImage,
   calibrated,
+  calibrationLabel,
+  mmPerPixel,
   calibrationOpen,
   isPhoneViewport,
   tools,
@@ -420,6 +433,9 @@ export default function PlanningWorkspace({
   const [workflowOpen, setWorkflowOpen] = useState(true);
   const [stepExpanded, setStepExpanded] = useState(true);
   const [logOpen, setLogOpen] = useState(true);
+  const [rightPanelCollapsed, setRightPanelCollapsed] = useState(false);
+  const [rightPanelWide, setRightPanelWide] = useState(false);
+  const rightPanelContentId = useId();
   const [sheet, setSheet] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const [focus, setFocus] = useState(false);
@@ -460,12 +476,18 @@ export default function PlanningWorkspace({
   const [guideVisualOpen, setGuideVisualOpen] = useState(false);
   const [splitGuideTop, setSplitGuideTop] = useState(null);
   const [resectionExpanded, setResectionExpanded] = useState(false);
-  const [hipLegendExpanded, setHipLegendExpanded] = useState(true);
+  const [expandedPlanPanels, setExpandedPlanPanels] = useState({ hip: true });
+  const [planPanelPositions, setPlanPanelPositions] = useState({});
+  const planPanelDrag = useRef(null);
   const [normmedSizeChoices, setNormmedSizeChoices] = useState({});
   const [normmedInsertBusy, setNormmedInsertBusy] = useState(false);
   const [normmedInsertStatus, setNormmedInsertStatus] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [implantBrowserOpen, setImplantBrowserOpen] = useState(false);
+  const [cupSettings, setCupSettings] = useState(null);
+  const [thaSettingsOpen, setThaSettingsOpen] = useState(false);
+  const [thaCupId, setThaCupId] = useState(null);
+  const [cupSettingsError, setCupSettingsError] = useState("");
   const [implantInsertBusy, setImplantInsertBusy] = useState(false);
   const [implantInsertError, setImplantInsertError] = useState("");
   const implantInsertPending = useRef(false);
@@ -1451,6 +1473,11 @@ export default function PlanningWorkspace({
   const selectedImplant = choices.find((item) => item.id === selectedImplantId);
   const selectedLayer =
     layers.find((item) => item.id === selectedLayerId) || null;
+  const selectedThaStem = selectedLayer?.implantLibraryItem?.id?.startsWith("tha-v5-stem-");
+  const thaGroups = actions.thaGroups || [];
+  const activeThaGroup = selectedLayer
+    ? thaGroups.find((group) => group.memberIds.includes(selectedLayer.id) || group.cupId === selectedLayer.id)
+    : thaGroups.length === 1 ? thaGroups[0] : null;
   const activeMeasurementRow = selectedMeasurementId
     ? displayedMeasurementRows.find(
         (row) =>
@@ -1493,7 +1520,7 @@ export default function PlanningWorkspace({
   useEffect(() => {
     const requestedGroupMember = groupMemberSelectionRef.current;
     groupMemberSelectionRef.current = null;
-    if (requestedGroupMember && requestedGroupMember === selectedGroupMemberKey) {
+    if (requestedGroupMember && requestedGroupMember === selectedGroupMemberKey && !selectedThaStem) {
       setMetricEditor(null);
       return;
     }
@@ -1502,7 +1529,8 @@ export default function PlanningWorkspace({
       if (hasSelection) {
         setFocus(false);
         setExpanded(false);
-        setSheet("selection");
+        setSheet((current) => selectedLayer?.cupConfig && current === "log" ? current : "selection");
+        if (selectedLayer?.cupConfig || activeThaGroup) setLogTab("implants");
       } else {
         setSheet((current) => current === "selection" ? null : current);
       }
@@ -1510,14 +1538,22 @@ export default function PlanningWorkspace({
     }
     setSheet((current) => current === "selection" ? null : current);
     setFocus(false);
-    setLogOpen(!selectedLayer);
+    setLogOpen(!selectedLayer || Boolean(selectedLayer.cupConfig) || Boolean(activeThaGroup));
+    if (selectedLayer?.cupConfig || activeThaGroup) setLogTab("implants");
     // Select on the canvas without opening a blocking editor; the log still offers Edit.
     setMetricEditor(
       selectedLayer || activeMeasurementRow?.sourceHkaId != null || isGroupablePlanningKey(activeMeasurementRow?.sourceId)
         ? null
         : activeMeasurementRow?.key ?? null,
     );
-  }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, activeMeasurementRow?.sourceHkaId, isCompactLayout, hasSelection, selectedLayer?.id, selectedGroupMemberKey]);
+  }, [activeMeasurementRow?.key, activeMeasurementRow?.sourceId, activeMeasurementRow?.sourceHkaId, isCompactLayout, hasSelection, selectedLayer?.id, activeThaGroup?.id, selectedGroupMemberKey, selectedThaStem]);
+  const cupsOnCanvas = layers.filter((layer) => layer.cupConfig);
+  const thaCup = cupsOnCanvas.find((layer) => layer.id === thaCupId)
+    || (selectedLayer?.cupConfig ? selectedLayer : cupsOnCanvas.length === 1 ? cupsOnCanvas[0] : null);
+  const canvasCupDiameter = thaCup && mmPerPixel > 0 && thaCup.physicalWidthMm > 0
+    ? thaCup.cupConfig.size * thaCup.displayWidthPx * mmPerPixel / thaCup.physicalWidthMm
+    : null;
+  const cupScaleMatches = Number.isFinite(canvasCupDiameter) && Math.abs(canvasCupDiameter - thaCup.cupConfig.size) < 0.3;
   const canProceed = hasImage && calibrated && Boolean(session.side);
   const completedSteps = getCompletedPlanningSteps(session, canProceed);
   const firstIncompleteStep = reference.workflow.findIndex(
@@ -1944,7 +1980,7 @@ export default function PlanningWorkspace({
                 if (isCompactLayout) {
                   onSelectLayer(layer.id);
                   setExpanded(false);
-                  setSheet("selection");
+                  setSheet((current) => layer.cupConfig && current === "log" ? current : "selection");
                 } else {
                   activate(() => onSelectLayer(layer.id));
                 }
@@ -2711,6 +2747,39 @@ export default function PlanningWorkspace({
     </>
   );
 
+  const activeCupControls = selectedLayer?.cupConfig && (
+    <PlanningCupControls
+      key={selectedLayer.id}
+      layer={selectedLayer}
+      busy={actions.cupPresetBusy}
+      calibrated={calibrated}
+      onApply={actions.addLeftCupPreset}
+      onAppearanceChange={(patch) => onUpdateLayer(selectedLayer.id, patch)}
+      onFlip={() => onUpdateLayer(selectedLayer.id, { flipX: !selectedLayer.flipX })}
+      onDuplicate={() => actions.duplicateCupLayer(selectedLayer.id)}
+      onOpenSettings={() => openCupSettings(selectedLayer)}
+    />
+  );
+
+  const thaOrientation = activeThaGroup && procedure === "hip" && (
+    selectedThaStem ? (
+      <PlanningStemOrientation
+        key={activeThaGroup.id}
+        group={activeThaGroup}
+        calibrated={calibrated}
+        onApply={actions.updateThaOrientation}
+        onPreview={actions.previewThaStem}
+      />
+    ) : (
+      <PlanningThaOrientation
+        key={JSON.stringify([activeThaGroup.id, activeThaGroup.settings])}
+        group={activeThaGroup}
+        calibrated={calibrated}
+        onApply={actions.updateThaOrientation}
+      />
+    )
+  );
+
   const log = (
     <>
       <div className={styles.panelHeading}>
@@ -2729,12 +2798,6 @@ export default function PlanningWorkspace({
             onClick={() => activate(actions.addPhoto)}
             aria-label="Tambah foto ke canvas"
             title="Tambah foto ke canvas"
-          />
-          <Action
-            icon={PanelRightClose}
-            className={styles.desktopOnly}
-            onClick={() => setLogOpen(false)}
-            aria-label="Tutup Planning Log"
           />
         </div>
       </div>
@@ -2894,11 +2957,16 @@ export default function PlanningWorkspace({
           {logTab === "implants" && (
             <section className={styles.logSection}>
               <h2>Selected Implants & Fragments</h2>
+              {activeCupControls}
+              {thaOrientation}
+              {selectedLayer?.cupConfig && procedure === "hip" && (
+                <Action icon={Plus} onClick={() => setThaSettingsOpen(true)}>Liner + Head + Stem 3D</Action>
+              )}
               {implantList}
               <div className={styles.buttonGrid}>
                 <Action
                   icon={Plus}
-                  disabled={!hasImage}
+                  disabled={procedure !== "hip" && !hasImage}
                   onClick={() => startImplantBrowser()}
                 >
                   Pilih Implant
@@ -3026,6 +3094,7 @@ export default function PlanningWorkspace({
     } else {
       setSheet(null);
       setLogOpen(true);
+      setRightPanelCollapsed(false);
     }
     setMoreOpen(false);
   };
@@ -3037,15 +3106,16 @@ export default function PlanningWorkspace({
     setSheet((current) => current === "more" ? null : "more");
   };
   const startImplantBrowser = () => {
-    if (!hasImage || !calibrated) {
+    if (procedure !== "hip" && (!hasImage || !calibrated)) {
       runCalibrated();
       return;
     }
     const initialImplant =
       selectedImplant || choices[0] || available[0] || null;
-    if (initialImplant && initialImplant.id !== selectedImplantId) {
+    if (initialImplant && initialImplant.id !== selectedImplantId && !selectedLayer?.cupConfig) {
       selectImplantTemplate(initialImplant.id);
     }
+    setImplantInsertError("");
     setImplantBrowserOpen(true);
     setMoreOpen(false);
     setSheet(null);
@@ -3121,7 +3191,7 @@ export default function PlanningWorkspace({
           <Ruler size={16} />
           Kalibrasi
         </button>
-        <button type="button" disabled={!hasImage || !calibrated} onClick={startImplantBrowser}>
+        <button type="button" disabled={procedure !== "hip" && (!hasImage || !calibrated)} onClick={startImplantBrowser}>
           <Plus size={16} />
           Pilih Implant
         </button>
@@ -3281,31 +3351,167 @@ export default function PlanningWorkspace({
             </ul>
           );
 
-  // Rendered twice: once as the existing desktop floating overlay (inside
-  // .canvas) and once as a static bottom panel on mobile (sibling after
-  // .canvas, inside .body) so the x-ray stays visible while results are
-  // open — on mobile the floating overlay covered the whole image, so
-  // clicking Kanan/Kiri/a result had no visible effect on the canvas
-  // underneath. CSS (not JS) decides which copy is shown per viewport.
-  const hipMeasurementPanel = procedure === "hip" && !guideItem && measurements.some((item) => item.metric === "ITD") && (
+  const isKneePlan = procedure === "tka";
+  const planName = isKneePlan ? "Knee" : "Hip";
+  const planTitle = `Rencana ${planName}`;
+  const planKey = isKneePlan ? "kneePlan" : "hipPlan";
+  const planPanelExpanded = Boolean(expandedPlanPanels[procedure]);
+  const planPanelPosition = planPanelPositions[procedure] || { x: isKneePlan ? 0 : 1, y: 0 };
+
+  function movePlanPanel(handle, origin, dx, dy) {
+    const panel = handle.closest("aside");
+    const bounds = panel.parentElement;
+    const travelX = Math.max(1, bounds.clientWidth - panel.offsetWidth);
+    const travelY = Math.max(1, bounds.clientHeight - panel.offsetHeight);
+    setPlanPanelPositions((positions) => ({
+      ...positions,
+      [procedure]: {
+        x: Math.max(0, Math.min(1, origin.x + dx / travelX)),
+        y: Math.max(0, Math.min(1, origin.y + dy / travelY)),
+      },
+    }));
+  }
+
+  const componentPlan = session[planKey] || {};
+  const updateComponentPlan = (patch) => onSession({ ...session, [planKey]: { ...componentPlan, ...patch } });
+  const panelMetricKeys = isKneePlan
+    ? ["mTFA", "aHKA", "mLDFA", "mMPTA", "JLCA", "MAD"]
+    : ["LLD", "FO R", "FO L", "AO R", "AO L"];
+  const panelMetrics = panelMetricKeys.map((key) => rows.find((row) => row.key === key)).filter(Boolean);
+  const componentFields = isKneePlan
+    ? [["femoral", "Ukuran femoral"], ["tibial", "Ukuran tibial"], ["insert", "Insert PE (mm)"]]
+    : [["cup", "Ukuran cup"], ["stem", "Ukuran stem"]];
+  const catalogSizes = getCatalogComponentSizes(
+    layers.map((layer) => layer.implantLibraryItem).filter(Boolean),
+    isKneePlan ? "tka" : "tha",
+  );
+  const referenceLayer = layers.find((layer) => layer.id === componentPlan.reference?.id);
+  const referenceScale = componentPlan.reference?.scale;
+  const canCompareLayer = calibrated && referenceLayer && referenceScale === mmPerPixel;
+  const formatDelta = (value, unit = "mm") => `${value > 0 ? "+" : ""}${formatPlanningValue(value, unit)}`;
+  function openCupSettings(layer) {
+    setCupSettingsError("");
+    setCupSettings({ layerId: layer?.id ?? null, config: layer?.cupConfig || leftCupPreset });
+  }
+
+  async function applyCupSettings() {
+    if (!hasImage || !calibrated) {
+      setCupSettings(null);
+      setImplantBrowserOpen(false);
+      runCalibrated();
+      return;
+    }
+    if (cupSettings.layerId === null && session.side !== "left") {
+      selectBodySide("left");
+      return;
+    }
+    setCupSettingsError("");
+    const applied = await actions.addLeftCupPreset(cupSettings.config, cupSettings.layerId);
+    if (applied) {
+      setCupSettings(null);
+      setImplantBrowserOpen(false);
+    } else {
+      setCupSettingsError("Pengaturan gagal diterapkan. Coba lagi.");
+    }
+  }
+
+  const componentPlanPanel = (procedure === "hip" || isKneePlan) && !guideItem && canProceed && (
             <aside
               className={styles.preopMeasurementSummary}
-              data-minimized={!hipLegendExpanded}
-              aria-label="Garis pengukuran pra-operasi"
+              style={{ "--plan-x": `${planPanelPosition.x * 100}%`, "--plan-y": `${planPanelPosition.y * 100}%` }}
+              data-minimized={!planPanelExpanded}
+              aria-label={planTitle}
             >
               <header>
-                <span>Garis pengukuran</span>
-                <strong>pra-operasi</strong>
                 <button
                   type="button"
-                  onClick={() => setHipLegendExpanded((value) => !value)}
-                  aria-label={hipLegendExpanded ? "Minimalkan legenda" : "Buka legenda"}
-                  aria-expanded={hipLegendExpanded}
+                  className={styles.planPanelDragHandle}
+                  aria-label={`Geser panel ${planTitle} dengan tombol panah`}
+                  title="Tarik untuk menggeser panel"
+                  onPointerDown={(event) => {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    planPanelDrag.current = { x: event.clientX, y: event.clientY, position: planPanelPosition };
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerMove={(event) => {
+                    const drag = planPanelDrag.current;
+                    if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    movePlanPanel(event.currentTarget, drag.position, event.clientX - drag.x, event.clientY - drag.y);
+                  }}
+                  onLostPointerCapture={() => { planPanelDrag.current = null; }}
+                  onKeyDown={(event) => {
+                    const direction = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[event.key];
+                    if (!direction) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    movePlanPanel(event.currentTarget, planPanelPosition, ...direction);
+                  }}
+                >
+                  <Move size={14} aria-hidden="true" /> <strong>{planTitle}</strong>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpandedPlanPanels((panels) => ({ ...panels, [procedure]: !panels[procedure] }))}
+                  aria-label={`${planPanelExpanded ? "Minimalkan" : "Buka"} rencana ${planName}`}
+                  aria-expanded={planPanelExpanded}
                 >
                   <ChevronDown size={14} />
                 </button>
               </header>
-              {hipLegendExpanded && (
+              {planPanelExpanded && <div className={styles.planPanelScroll}>
+                <div className={styles.planPanelBody}>
+                  <div className={styles.planPanelCalibration}>
+                    <span>Kalibrasi · {calibrationLabel} · {mmPerPixel?.toFixed(3)} mm/px</span>
+                    <Action icon={Ruler} onClick={() => activate(actions.calibrate)}>Periksa</Action>
+                  </div>
+                  <div className={styles.planPanelActions}>
+                    <Action icon={Plus} onClick={startImplantBrowser}>Pilih implan</Action>
+                    <Action icon={Target} onClick={() => {
+                      const initial = capturePlanningInitial(rows);
+                      if (initial) onSession({ ...session, initial });
+                    }} disabled={!panelMetrics.some((row) => Number.isFinite(row.value))}>
+                      {session.initial ? "Rekam ulang nilai awal" : "Rekam nilai awal"}
+                    </Action>
+                    <Action icon={Save} className={styles.primaryAction} onClick={actions.savePlanningCase}>Simpan ke kasus</Action>
+                  </div>
+                  {!isKneePlan && (
+                    <div className={styles.planPanelActions}>
+                      <Action icon={Settings2} onClick={() => openCupSettings(selectedLayer?.cupConfig ? selectedLayer : null)}>
+                        Atur Cup 3D
+                      </Action>
+                      <Action icon={Plus} onClick={() => setThaSettingsOpen(true)}>Liner + Head + Stem 3D</Action>
+                    </div>
+                  )}
+                  <table className={styles.planPanelTable}>
+                    <thead><tr><th scope="col">Metrik</th><th scope="col">Awal</th><th scope="col">Kini</th><th scope="col">Δ</th></tr></thead>
+                    <tbody>
+                      {panelMetrics.map(({ key, initial, value, unit }) => {
+                        const delta = Number.isFinite(initial) && Number.isFinite(value) ? value - initial : null;
+                        return <tr key={key}><th scope="row">{key}</th><td>{formatPlanningValue(initial, unit)}</td><td>{formatPlanningValue(value, unit)}</td><td>{delta === null ? "—" : formatDelta(delta, unit)}</td></tr>;
+                      })}
+                    </tbody>
+                  </table>
+                  <details>
+                    <summary>Posisi template dan pilihan ukuran</summary>
+                    <div className={styles.planPanelFields}>
+                      <Action icon={Target} disabled={!selectedLayer?.implantLibraryItem || !Number.isFinite(selectedLayer.centerX) || !Number.isFinite(selectedLayer.centerY)} onClick={() => updateComponentPlan({
+                        reference: { id: selectedLayer.id, x: selectedLayer.centerX, y: selectedLayer.centerY, scale: mmPerPixel },
+                      })}>Rekam posisi layer aktif</Action>
+                      <span>{canCompareLayer
+                        ? `${referenceLayer.name}: horizontal ${formatDelta((referenceLayer.centerX - componentPlan.reference.x) * mmPerPixel)} · vertikal ${formatDelta((referenceLayer.centerY - componentPlan.reference.y) * mmPerPixel)} (kanan/bawah positif)`
+                        : "Pilih layer implan lalu rekam posisinya untuk melihat pergeseran 2D."}</span>
+                      <div className={styles.planPanelSizes}>
+                        {[...componentFields, ["backup", "Ukuran cadangan"]].map(([key, label]) => (
+                          <label key={key} data-wide={key === "backup"}>{label}<input value={componentPlan[key] ?? catalogSizes[key] ?? ""} maxLength={key === "backup" ? 100 : 24}
+                            onChange={(event) => updateComponentPlan({ [key]: event.target.value })} />
+                            {componentPlan[key] == null && catalogSizes[key] && <small>Dari katalog</small>}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </details>
+                </div>
+              {!isKneePlan && <details className={styles.hipPlanMore}><summary>Semua hasil dan legenda</summary>
                 <ul>
                   {HIP_LEGEND_ITEMS.filter((item) =>
                     measurements.some((m) => m.metric?.startsWith(item.metricPrefix)),
@@ -3330,8 +3536,7 @@ export default function PlanningWorkspace({
                     );
                   })}
                 </ul>
-              )}
-              {hipLegendExpanded && analysisResults?.length > 0 && (
+              {analysisResults?.length > 0 && (
                 <div className={styles.preopResultsGrid}>
                   <div className={styles.preopResultsHeader}>
                     <strong>Hasil pengukuran</strong>
@@ -3373,6 +3578,8 @@ export default function PlanningWorkspace({
                   </ul>
                 </div>
               )}
+              </details>}
+              </div>}
             </aside>
           );
 
@@ -3381,6 +3588,8 @@ export default function PlanningWorkspace({
       <div className={`${styles.propertySummary} ${styles.desktopOnly}`}>
         <span>{selectedLayer.kind}</span>
       </div>
+      {activeCupControls}
+      {thaOrientation}
       <strong className={styles.selectionSectionTitle}>Urutan layer</strong>
       <div className={styles.layerStackActions} aria-label="Urutan layer aktif">
         <Action icon={ChevronsUp} title="Paling depan" aria-label="Layer aktif: paling depan" onClick={() => onMoveLayer?.(selectedLayer.id, "front")} />
@@ -3444,7 +3653,7 @@ export default function PlanningWorkspace({
           </button>
         </div>
       </div>
-      <label>
+      {!selectedLayer.cupConfig && <label>
         Opacity <span>{selectedLayer.opacity}</span>
         <input
           type="range"
@@ -3460,7 +3669,7 @@ export default function PlanningWorkspace({
             })
           }
         />
-      </label>
+      </label>}
       {selectedLayer.imageBacked && (
         <div className={styles.imageAdjustments}>
           <div className={styles.sectionHeading}>
@@ -3477,7 +3686,7 @@ export default function PlanningWorkspace({
               Reset
             </button>
           </div>
-          <label>
+          {!selectedLayer.cupConfig && <label>
             Contrast <span>{selectedLayer.contrast}</span>
             <input
               type="range"
@@ -3491,7 +3700,7 @@ export default function PlanningWorkspace({
                 })
               }
             />
-          </label>
+          </label>}
           <label>
             Level <span>{selectedLayer.level}</span>
             <input
@@ -3511,18 +3720,16 @@ export default function PlanningWorkspace({
       )}
       <strong className={styles.selectionSectionTitle}>Aksi layer</strong>
       <div className={styles.inspectorActions} role="group" aria-label="Aksi layer">
-        <Action
-          icon={FlipHorizontal2}
-          onClick={() => onUpdateLayer(selectedLayer.id, { flipX: !selectedLayer.flipX })}
-        >
-          Flip H
-        </Action>
-        <Action
-          icon={Copy}
-          onClick={() => onDuplicateLayer?.(selectedLayer.id)}
-        >
-          Duplicate
-        </Action>
+        {!selectedLayer.cupConfig && (
+          <>
+            <Action icon={FlipHorizontal2} onClick={() => onUpdateLayer(selectedLayer.id, { flipX: !selectedLayer.flipX })}>
+              Flip H
+            </Action>
+            <Action icon={Copy} onClick={() => onDuplicateLayer?.(selectedLayer.id)}>
+              Duplicate
+            </Action>
+          </>
+        )}
         <Action
           icon={selectedLayer.hidden ? EyeOff : Eye}
           onClick={() =>
@@ -3719,7 +3926,7 @@ export default function PlanningWorkspace({
           {accountControl}
         </div>
       </div>
-      <div className={styles.body}>
+      <div className={styles.body} data-right-panel={rightPanelCollapsed ? "collapsed" : rightPanelWide ? "wide" : "normal"}>
         <nav className={styles.toolRail} aria-label="Canvas tools">
           {quickTools.map(({ id, label, icon: Icon }) => {
             const item = toolById(id);
@@ -3759,6 +3966,33 @@ export default function PlanningWorkspace({
         <div className={styles.canvas}>
           {procedure === "tka" && (canProceed || !hasImage) && <div className={styles.canvasImageMode}>{tkaModeSelector}</div>}
           {children}
+          {procedure === "hip" && hasImage && (
+            <div className={styles.canvasThaToolbar} aria-label="THA di kanvas">
+              <Action
+                icon={thaCup ? Link2 : Plus}
+                onClick={() => {
+                  if (thaCup?.cupLinerSeparate) actions.seatThaLinerGroup(thaCup.id);
+                  else if (cupsOnCanvas.length) setThaSettingsOpen(true);
+                  else openCupSettings(null);
+                }}
+                disabled={Boolean(thaCup?.cupLinerSeparate && !calibrated)}
+              >
+                {thaCup?.cupLinerSeparate ? "Pasang ke Cup" : cupsOnCanvas.length ? "Grup THA di kanvas" : "Tambah Cup 3D"}
+              </Action>
+              {!calibrated ? <small>Kalibrasi X-ray terlebih dahulu</small> : thaCup && (
+                <small>
+                  Cup Ø{thaCup.cupConfig.size} mm · {mmPerPixel.toFixed(3)} mm/px
+                  {cupScaleMatches ? " · skala sesuai" : Number.isFinite(canvasCupDiameter) ? ` · tampil Ø${canvasCupDiameter.toFixed(1)} mm` : ""}
+                </small>
+              )}
+              {calibrated && thaCup && (!cupScaleMatches || !thaCup.autoScaleFromCalibration) && (
+                <button type="button" className={styles.canvasThaScale}
+                  onClick={() => onUpdateLayer(thaCup.id, { autoScaleFromCalibration: true, locked: true })}>
+                  Ikuti skala kalibrasi
+                </button>
+              )}
+            </div>
+          )}
           {overlapOpen && (
             <CanvasOverlapPicker
               items={overlapItems}
@@ -4170,8 +4404,8 @@ export default function PlanningWorkspace({
             {analysisResultList}
             </div>
           )}
-          {hipMeasurementPanel && (
-            <div className={styles.hipPanelDesktopSlot}>{hipMeasurementPanel}</div>
+          {componentPlanPanel && (
+            <div className={styles.planPanelBounds} data-procedure={procedure}>{componentPlanPanel}</div>
           )}
           {!guideItem && hasImage && resumeGuideItem && (dismissedGuideItem || (session.step === 1 && canProceed && !resumeGuideItem.complete)) && (
             <Action
@@ -4535,13 +4769,27 @@ export default function PlanningWorkspace({
             </button>
           </div>
         </div>
-        {hipMeasurementPanel && (
-          <div className={styles.hipPanelMobileSlot}>{hipMeasurementPanel}</div>
-        )}
         {!isCompactLayout && <aside
           className={styles.inspector}
           aria-label={logOpen ? "Planning Log" : "Object properties and layers"}
         >
+          <div className={styles.rightPanelControls}>
+            <Action
+              icon={rightPanelCollapsed ? PanelRightOpen : PanelRightClose}
+              aria-label={rightPanelCollapsed ? "Buka panel kanan" : "Ciutkan panel kanan"}
+              title={rightPanelCollapsed ? "Buka panel kanan" : "Ciutkan panel kanan"}
+              aria-controls={rightPanelContentId}
+              aria-expanded={!rightPanelCollapsed}
+              onClick={() => setRightPanelCollapsed((value) => !value)}
+            />
+            {!rightPanelCollapsed && <Action
+              icon={rightPanelWide ? Minus : Maximize2}
+              aria-label={rightPanelWide ? "Kembalikan lebar panel kanan" : "Perlebar panel kanan"}
+              title={rightPanelWide ? "Kembalikan lebar panel kanan" : "Perlebar panel kanan"}
+              onClick={() => setRightPanelWide((value) => !value)}
+            />}
+          </div>
+          <div id={rightPanelContentId} className={styles.rightPanelContent} hidden={rightPanelCollapsed}>
           {logOpen ? (
             log
           ) : (
@@ -4612,7 +4860,7 @@ export default function PlanningWorkspace({
               <div className={styles.inspectorFooter}>
                 <Action
                   icon={Plus}
-                  disabled={!hasImage}
+                  disabled={procedure !== "hip" && !hasImage}
                   onClick={startImplantBrowser}
                 >
                   Pilih Implant
@@ -4627,6 +4875,7 @@ export default function PlanningWorkspace({
               </div>
             </>
           )}
+          </div>
         </aside>}
       </div>
       <nav
@@ -4791,7 +5040,8 @@ export default function PlanningWorkspace({
               <Action
                 icon={ChevronUp}
                 className={`${styles.expandToggle} ${expanded ? styles.expandToggleOpen : ""}`}
-                aria-label={expanded ? "Kembalikan ukuran panel" : "Lebarkan panel ke atas"}
+                aria-label={expanded ? "Kembalikan tinggi Planning Log" : "Perbesar Planning Log"}
+                aria-expanded={expanded}
                 title={expanded ? "Kembalikan ukuran" : "Lebarkan ke atas"}
                 onClick={() => setExpanded((value) => !value)}
               />
@@ -4940,6 +5190,16 @@ export default function PlanningWorkspace({
               />
             </header>
             <div className={styles.implantBrowserBody}>
+              {procedure === "hip" && (
+                <section className={styles.cupPresetCard} aria-label="Preset Cup 3D">
+                  <div>
+                    <strong>Cup 3D kiri · 50 mm</strong>
+                    <small>HA · Liner 20° · Inklinasi 63° · Anteversi 15° · Rotasi lip 141°</small>
+                  </div>
+                  <Action icon={Settings2} onClick={() => openCupSettings(null)}>Atur Cup 3D</Action>
+                  <Action icon={Plus} onClick={() => setThaSettingsOpen(true)}>Liner + Head + Stem 3D</Action>
+                </section>
+              )}
               <label className={styles.searchField}>
                 <Search size={16} />
                 <input
@@ -5176,7 +5436,7 @@ export default function PlanningWorkspace({
               <Action
                 icon={Plus}
                 className={styles.primaryAction}
-                disabled={!calibrated || !selectedImplant || implantInsertBusy}
+                disabled={!calibrated || !selectedImplant || implantInsertBusy || actions.cupPresetBusy}
                 onClick={insertSelectedImplant}
               >
                 {implantInsertBusy ? "Memuat..." : "Insert Implant"}
@@ -5184,6 +5444,35 @@ export default function PlanningWorkspace({
             </footer>
           </section>
         </div>
+      )}
+      {thaSettingsOpen && (
+        <WorkspaceThaSettings
+          key={thaCup?.id ?? "no-cup"}
+          cupConfig={thaCup?.cupConfig ?? null}
+          cupId={thaCup?.id ?? null}
+          cups={cupsOnCanvas}
+          onChooseCup={setThaCupId}
+          canAdd={procedure === "hip" && canProceed && session.side === "left" && Boolean(thaCup) && !thaCup.cupLinerSeparate}
+          linerSeparated={Boolean(thaCup?.cupLinerSeparate)}
+          onAdd={async (config) => {
+            const added = await actions.addThaLinerGroup(config, thaCup.id);
+            if (added) setImplantBrowserOpen(false);
+            return added;
+          }}
+          onClose={() => { setThaSettingsOpen(false); setThaCupId(null); }}
+        />
+      )}
+      {cupSettings && (
+        <WorkspaceCupSettings
+          config={cupSettings.config}
+          shellOnly={Boolean(layers.find((layer) => layer.id === cupSettings.layerId)?.cupLinerSeparate)}
+          busy={actions.cupPresetBusy}
+          error={cupSettingsError}
+          actionLabel={!hasImage ? "Muat X-ray" : !calibrated ? "Kalibrasi X-ray" : cupSettings.layerId === null && session.side !== "left" ? "Pilih sisi kiri" : cupSettings.layerId === null ? "Tambah ke kanvas" : "Terapkan perubahan"}
+          onChange={(config) => setCupSettings((settings) => ({ ...settings, config }))}
+          onApply={applyCupSettings}
+          onClose={() => setCupSettings(null)}
+        />
       )}
       {exportOpen && (
         <div

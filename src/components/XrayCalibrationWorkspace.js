@@ -177,6 +177,10 @@ import {
   THA_PLANNING_REFERENCE,
 } from "@/app/simple/planningReference";
 import { createPlanningSession } from "@/lib/planningWorkspace";
+import useStemOrientationPreview from "@/lib/useStemOrientationPreview";
+import { getSeatedThaAssemblies, getThaAssemblySettings, getThaFemoralItem, renderSeatedThaAssembly, renderThaFemoralPair } from "@/lib/thaFemoral";
+import { getLeftCupImplant, leftCupPresetItem, normalizeLeftCupConfig, renderLeftCupPreset } from "@/lib/leftCupPreset";
+import { buildPlanningSummary } from "@/lib/planningSummary";
 import NavClock from "./workspace/NavClock";
 import Icon from "./workspace/Icon";
 import InfoTooltip from "./workspace/InfoTooltip";
@@ -1844,6 +1848,7 @@ export default function XrayCalibrationWorkspace({
   const mainImageRevisionRef = useRef(0);
   const [practiceImageLoading, setPracticeImageLoading] = useState(false);
   const [patientCaseManagerOpen, setPatientCaseManagerOpen] = useState(false);
+  const [openNewPlanningCase, setOpenNewPlanningCase] = useState(false);
   const [caseNavigationRequest, setCaseNavigationRequest] = useState(null);
   const [wsAnalyticsOpen, setWsAnalyticsOpen] = useState(false);
   const [wsAnalyticsCases, setWsAnalyticsCases] = useState([]);
@@ -1872,6 +1877,8 @@ export default function XrayCalibrationWorkspace({
   // { handle: "center"|"top"|"side", startImgX, startImgY, startCup }
   const [canvasCupSide, setCanvasCupSide] = useState("right");
   const [cupHandleCompact, setCupHandleCompact] = useState(false);
+  const [cupPresetBusy, setCupPresetBusy] = useState(false);
+  const cupPresetPending = useRef(false);
   const [cupInfoModalOpen, setCupInfoModalOpen] = useState(false);
   const [cupInfoMinimized, setCupInfoMinimized] = useState(false);
   // { inclination, anteversion, side, zone, savedAt }
@@ -4860,6 +4867,11 @@ export default function XrayCalibrationWorkspace({
         rulerPxPerMm: Number.isFinite(Number(layer.rulerPxPerMm))
           ? Number(layer.rulerPxPerMm)
           : null,
+        implantLibraryItemId: layer.implantLibraryItemId || null,
+        cupConfig: layer.cupConfig,
+        cupLinerSeparate: Boolean(layer.cupLinerSeparate),
+        thaCupId: layer.thaCupId ?? null,
+        thaSettings: layer.thaSettings,
         physicalSize: layer.physicalSize || null,
         physicalSizeLabel: layer.physicalSizeLabel || "",
         physicalWidthMm: Number.isFinite(layer.physicalWidthMm)
@@ -4905,6 +4917,89 @@ export default function XrayCalibrationWorkspace({
       })),
     [cutLayers],
   );
+
+  const seatedThaAssemblies = useMemo(() => getSeatedThaAssemblies(cutLayers), [cutLayers]);
+  const seatedThaSignature = JSON.stringify(seatedThaAssemblies.map((item) => item.key));
+  const [seatedThaImages, setSeatedThaImages] = useState({});
+
+  useEffect(() => {
+    let cancelled = false;
+    if (seatedThaAssemblies.length) {
+      Promise.all(seatedThaAssemblies.map(async ({ cupConfig, settings, key }) => {
+        try {
+          const projection = await renderSeatedThaAssembly(cupConfig, settings);
+          const { image } = await loadImageFromCandidates([projection.imageSrc]);
+          return [key, { ...projection, image }];
+        } catch {
+          return null;
+        }
+      })).then((results) => {
+        if (!cancelled) setSeatedThaImages(Object.fromEntries(results.filter(Boolean)));
+      });
+    }
+    return () => { cancelled = true; };
+  }, [seatedThaSignature]);
+
+  const [stemPreviewDraft, setStemPreviewDraft] = useState(null);
+  const previewLiner = stemPreviewDraft && cutLayers.find((layer) => layer.id === stemPreviewDraft.id && !layer.hidden);
+  const previewSeated = previewLiner && seatedThaAssemblies.find((item) => item.liner.id === previewLiner.id);
+  const previewCup = previewLiner && cutLayers.find((layer) => layer.id === previewLiner.thaCupId);
+  const previewSettings = previewLiner && getThaAssemblySettings(previewLiner, cutLayers);
+  const previewKey = previewSettings && JSON.stringify([
+    previewLiner.id, Boolean(previewSeated), previewCup?.cupConfig, previewSettings, stemPreviewDraft.values,
+  ]);
+  const stemPreviewRequest = useMemo(() => previewKey ? {
+    id: previewLiner.id,
+    seated: Boolean(previewSeated),
+    cup: normalizeLeftCupConfig(previewCup?.cupConfig),
+    settings: { ...previewSettings, ...stemPreviewDraft.values },
+  } : null, [previewKey]);
+  const stemPreviewFrame = useStemOrientationPreview(stemPreviewRequest);
+
+  const previewThaStem = useCallback((id, values) => {
+    setStemPreviewDraft((current) => values ? { id, values } : current?.id === id ? null : current);
+  }, []);
+
+  const canvasDisplayLayers = useMemo(() => {
+    if (!(mmPerPixel > 0) || (!seatedThaAssemblies.length && !stemPreviewFrame)) return cutLayers;
+    const replacements = new Map();
+    const covered = new Set();
+    for (const { cup, liner, members, key } of seatedThaAssemblies) {
+      const live = stemPreviewFrame?.seated && stemPreviewFrame.id === liner.id ? stemPreviewFrame : null;
+      const preview = live || seatedThaImages[key];
+      if (!preview) continue;
+      const angle = Number(cup.rotation || 0) * Math.PI / 180;
+      const x = preview.offsetX / mmPerPixel * (cup.flipX ? -1 : 1);
+      const y = preview.offsetY / mmPerPixel * (cup.flipY ? -1 : 1);
+      replacements.set(cup.id, {
+        ...cup, id: `seated-tha-${cup.id}`, image: preview.image, imageSrc: preview.imageSrc,
+        opacity: (cup.opacity ?? 1) * (cup.cupConfig?.opacity ?? 1),
+        centerX: cup.centerX + Math.cos(angle) * x - Math.sin(angle) * y,
+        centerY: cup.centerY + Math.sin(angle) * x + Math.cos(angle) * y,
+        sourceX: 0, sourceY: 0,
+        sourceWidth: preview.image.naturalWidth || preview.image.width, sourceHeight: preview.image.naturalHeight || preview.image.height,
+        displayWidth: preview.widthMm / mmPerPixel, displayHeight: preview.heightMm / mmPerPixel,
+      });
+      members.forEach((layer) => covered.add(layer.id));
+    }
+    if (stemPreviewFrame && !stemPreviewFrame.seated && previewLiner) {
+      const members = cutLayers.filter((layer) => layer.groupId === previewLiner.groupId && getThaFemoralItem(layer.implantLibraryItemId));
+      if (members.length === 2 && members.every((layer) => !layer.hidden)) {
+        const preview = stemPreviewFrame;
+        const theta = Number(previewLiner.rotation || 0) * Math.PI / 180;
+        const y = preview.offsetY / mmPerPixel * (previewLiner.flipY ? -1 : 1);
+        replacements.set(members[0].id, {
+          ...previewLiner, id: `preview-tha-${previewLiner.id}`, image: preview.image,
+          centerX: previewLiner.centerX - Math.sin(theta) * y,
+          centerY: previewLiner.centerY + Math.cos(theta) * y,
+          sourceX: 0, sourceY: 0, sourceWidth: preview.image.width, sourceHeight: preview.image.height,
+          displayWidth: preview.widthMm / mmPerPixel, displayHeight: preview.heightMm / mmPerPixel,
+        });
+        covered.add(members[1].id);
+      }
+    }
+    return cutLayers.filter((layer) => !covered.has(layer.id)).map((layer) => replacements.get(layer.id) || layer);
+  }, [cutLayers, mmPerPixel, seatedThaAssemblies, seatedThaImages, stemPreviewFrame, previewLiner]);
 
   const layerDisplayData = useMemo(() => {
     const map = new Map();
@@ -8448,6 +8543,11 @@ export default function XrayCalibrationWorkspace({
                 rulerPxPerMm: Number.isFinite(Number(layer.rulerPxPerMm))
                   ? Number(layer.rulerPxPerMm)
                   : null,
+                implantLibraryItemId: typeof layer.implantLibraryItemId === "string" ? layer.implantLibraryItemId : null,
+                cupConfig: layer.cupConfig ? normalizeLeftCupConfig(layer.cupConfig) : undefined,
+                cupLinerSeparate: Boolean(layer.cupLinerSeparate),
+                thaCupId: Number.isFinite(layer.thaCupId) ? layer.thaCupId : null,
+                thaSettings: layer.thaSettings && typeof layer.thaSettings === "object" ? layer.thaSettings : undefined,
                 physicalSize: layer.physicalSize || null,
                 physicalSizeLabel: layer.physicalSizeLabel || "",
                 physicalWidthMm: Number.isFinite(Number(layer.physicalWidthMm))
@@ -10954,7 +11054,7 @@ export default function XrayCalibrationWorkspace({
         imageCtx.restore();
       }
 
-      for (const layer of cutLayers) {
+      for (const layer of canvasDisplayLayers) {
         if (layer.hidden) continue;
         const cachedLayerData = layerDisplayData.get(layer.id);
         const displaySize =
@@ -14406,6 +14506,7 @@ export default function XrayCalibrationWorkspace({
     lineTypeLabel,
     lines,
     cutLayers,
+    canvasDisplayLayers,
     layerDisplayData,
     getLineLabelText,
     getMobileAngleHandleAssistGeometry,
@@ -14709,6 +14810,8 @@ export default function XrayCalibrationWorkspace({
       physicalHeightMm = null,
       transparentWhiteBackground = false,
       implantViewMode = null,
+      implantLibraryItemId = null,
+      cupConfig,
       placement = null,
     }) => {
       if (!image || !modelWidth || !modelHeight) {
@@ -14806,7 +14909,7 @@ export default function XrayCalibrationWorkspace({
       const targetMaxWidth = modelWidth * 0.42;
       const targetMaxHeight = modelHeight * 0.42;
       const detectedTemplateRulerScale =
-        autoScaleFromCalibration && !shouldMatchBase
+        autoScaleFromCalibration && !shouldMatchBase && !placement?.knownScale && implantLibraryItemId !== leftCupPresetItem.id
           ? estimateTemplateRulerPxPerMm(workingLayerImage)
           : null;
       const templateRulerScale =
@@ -14884,6 +14987,9 @@ export default function XrayCalibrationWorkspace({
       const nextLayer = {
         id: nextCutLayerIdRef.current,
         kind: "upload",
+        groupId: placement?.groupId || null,
+        thaCupId: placement?.thaCupId ?? null,
+        thaSettings: placement?.thaSettings,
         image: workingLayerImage,
         imageSrc: workingImageSrc,
         name: name || `Layer ${nextCutLayerIdRef.current}`,
@@ -14897,7 +15003,7 @@ export default function XrayCalibrationWorkspace({
         centerY: Number.isFinite(placement?.y) ? placement.y : modelHeight / 2,
         rotation: Number.isFinite(placement?.rotation) ? placement.rotation : 0,
         flipX: Boolean(placement?.flipX),
-        flipY: false,
+        flipY: Boolean(placement?.flipY),
         opacity: placement?.opacity ??
           (shouldMatchBase || sameCanvasSize ? Math.min(opacity, 0.6) : opacity),
         contrast: placement?.contrast ?? 100,
@@ -14919,6 +15025,8 @@ export default function XrayCalibrationWorkspace({
         physicalHeightMm: physicalTemplateSize?.heightMm || null,
         transparentWhiteBackground: Boolean(transparentWhiteBackground),
         implantViewMode,
+        implantLibraryItemId,
+        cupConfig,
         tkaAutoImplantRole: placement?.tkaAutoImplantRole || null,
         tkaImplantBone: placement?.tkaImplantBone || null,
         tkaImplantSide: placement?.tkaImplantSide || null,
@@ -14972,6 +15080,11 @@ export default function XrayCalibrationWorkspace({
     ],
   );
 
+  const isCalibratedThaLayer = (layer) =>
+    layer.implantLibraryItemId === leftCupPresetItem.id ||
+    layer.implantLibraryItemId === "tha-v5-liner" ||
+    Boolean(getThaFemoralItem(layer.implantLibraryItemId));
+
   // Derived key: only changes when physical-scaling-relevant properties change on
   // image-backed layers.  Free-line / free-cut warp layers are excluded because
   // normalizeFreeLineLayerBounds mutates sourceWidth/sourceHeight on every drag
@@ -14981,7 +15094,7 @@ export default function XrayCalibrationWorkspace({
     () =>
       cutLayers
         .filter((layer) => {
-          if (!layer.autoScaleFromCalibration || layer.lockScale) return false;
+          if (!layer.autoScaleFromCalibration || (layer.lockScale && !isCalibratedThaLayer(layer))) return false;
           if (layer.kind === "free-line" || layer.kind === "free-cut")
             return false;
           const rulerPxPerMm = Number(layer.rulerPxPerMm);
@@ -14995,8 +15108,10 @@ export default function XrayCalibrationWorkspace({
           return hasRulerScale || hasPhysicalSize;
         })
         .map(
-          (layer) =>
-            `${layer.id}:${layer.rulerPxPerMm}:${layer.physicalWidthMm}:${layer.physicalHeightMm}:${layer.sourceWidth}:${layer.sourceHeight}:${layer.lockScale}`,
+          (layer) => {
+            const dimensions = isCalibratedThaLayer(layer) ? `:${layer.displayWidth}:${layer.displayHeight}` : "";
+            return `${layer.id}:${layer.rulerPxPerMm}:${layer.physicalWidthMm}:${layer.physicalHeightMm}:${layer.sourceWidth}:${layer.sourceHeight}:${layer.lockScale}${dimensions}`;
+          },
         )
         .join("|"),
     [cutLayers],
@@ -15018,8 +15133,16 @@ export default function XrayCalibrationWorkspace({
 
     setCutLayers((prev) => {
       let changed = false;
+      const linerAnchors = new Map();
+      for (const layer of prev) {
+        if (layer.implantLibraryItemId === "tha-v5-liner" && layer.autoScaleFromCalibration &&
+            layer.groupId && layer.displayWidth > 0 && layer.physicalWidthMm > 0) {
+          linerAnchors.set(layer.groupId, { layer, factor: layer.physicalWidthMm / mmPerPixel / layer.displayWidth });
+        }
+      }
       const nextLayers = prev.map((layer) => {
-        if (!layer.autoScaleFromCalibration || layer.lockScale) {
+        const calibratedTha = isCalibratedThaLayer(layer);
+        if (!layer.autoScaleFromCalibration || (layer.lockScale && !calibratedTha)) {
           return layer;
         }
 
@@ -15035,36 +15158,21 @@ export default function XrayCalibrationWorkspace({
 
         if (!hasRulerScale && !hasPhysicalSize) return layer;
 
-        const nextDisplayWidth = hasRulerScale
-          ? clamp(
-              Number(layer.sourceWidth || layer.displayWidth || 18) /
-                rulerPxPerMm /
-                mmPerPixel,
-              18,
-              Math.max(18, modelWidth * 3),
-            )
-          : clamp(
-              physicalWidthMm / mmPerPixel,
-              18,
-              Math.max(18, modelWidth * 3),
-            );
-        const nextDisplayHeight = hasRulerScale
-          ? clamp(
-              Number(layer.sourceHeight || layer.displayHeight || 18) /
-                rulerPxPerMm /
-                mmPerPixel,
-              18,
-              Math.max(18, modelHeight * 3),
-            )
-          : clamp(
-              physicalHeightMm / mmPerPixel,
-              18,
-              Math.max(18, modelHeight * 3),
-            );
+        const widthPx = hasRulerScale ? Number(layer.sourceWidth || layer.displayWidth || 18) / rulerPxPerMm : physicalWidthMm;
+        const heightPx = hasRulerScale ? Number(layer.sourceHeight || layer.displayHeight || 18) / rulerPxPerMm : physicalHeightMm;
+        const nextDisplayWidth = calibratedTha ? widthPx / mmPerPixel
+          : clamp(widthPx / mmPerPixel, 18, Math.max(18, modelWidth * 3));
+        const nextDisplayHeight = calibratedTha ? heightPx / mmPerPixel
+          : clamp(heightPx / mmPerPixel, 18, Math.max(18, modelHeight * 3));
 
+        const anchor = calibratedTha && linerAnchors.get(layer.groupId);
+        const centerX = anchor ? anchor.layer.centerX + (layer.centerX - anchor.layer.centerX) * anchor.factor : layer.centerX;
+        const centerY = anchor ? anchor.layer.centerY + (layer.centerY - anchor.layer.centerY) * anchor.factor : layer.centerY;
+        const tolerance = calibratedTha ? 0.000001 : 0.5;
         if (
-          Math.abs(Number(layer.displayWidth || 0) - nextDisplayWidth) < 0.5 &&
-          Math.abs(Number(layer.displayHeight || 0) - nextDisplayHeight) < 0.5
+          Math.abs(Number(layer.displayWidth || 0) - nextDisplayWidth) < tolerance &&
+          Math.abs(Number(layer.displayHeight || 0) - nextDisplayHeight) < tolerance &&
+          Math.abs(layer.centerX - centerX) < tolerance && Math.abs(layer.centerY - centerY) < tolerance
         ) {
           return layer;
         }
@@ -15074,6 +15182,8 @@ export default function XrayCalibrationWorkspace({
           ...layer,
           displayWidth: nextDisplayWidth,
           displayHeight: nextDisplayHeight,
+          centerX,
+          centerY,
         };
       });
       return changed ? nextLayers : prev;
@@ -18038,7 +18148,12 @@ export default function XrayCalibrationWorkspace({
             setAddingPelvicLineId(null);
             return;
           }
-          const nextPoints = [...pelvicLineAdditionPoints, { ...snappedPlacementPoint }];
+          const confidence = pelvicNextPointUncertainRef.current ? "samar" : "jelas";
+          const nextPoints = [...pelvicLineAdditionPoints, { ...snappedPlacementPoint, confidence }];
+          if (nextPoints.length < definition.landmarkKeys.length) {
+            pelvicNextPointUncertainRef.current = false;
+            setPelvicNextPointUncertainArmed(false);
+          }
           if (nextPoints.length < definition.landmarkKeys.length) {
             setPelvicLineAdditionPoints(nextPoints);
             const nextKey = definition.landmarkKeys[nextPoints.length];
@@ -18067,11 +18182,28 @@ export default function XrayCalibrationWorkspace({
             const found = seededLandmarks.find((entry) => entry.key === item.key);
             return found ? { x: found.x, y: found.y, confidence: found.confidence } : null;
           });
-          const analysisId = `pelvic-${Date.now()}`;
+          const existingId = activePelvicAnalysisIdRef.current;
+          const analysisId = existingId || `pelvic-${Date.now()}`;
           const generated = buildPelvicAnalysisMeasurements(orderedPoints, analysisId);
+          if (definition.metric.startsWith("CEA ") &&
+              !generated.angles.some((angle) => angle.metric === definition.metric)) {
+            setNotice("CEA belum terbentuk. Periksa garis teardrop dan pusat kepala femur, lalu pilih ulang tepi lateral sourcil.");
+            return;
+          }
+          pelvicNextPointUncertainRef.current = false;
+          setPelvicNextPointUncertainArmed(false);
           activePelvicAnalysisIdRef.current = analysisId;
           pelvicLandmarksRef.current = seededLandmarks;
           setPelvicLandmarks(seededLandmarks);
+          if (existingId) {
+            regeneratePelvicGeometry(seededLandmarks);
+            setAddingPelvicLineId(null);
+            setPelvicLineAdditionPoints([]);
+            setNotice(`${definition.label} ditambahkan.`);
+            setTool(getIdleTool());
+            if (shouldUseMobileOneShotTool) setMobileControlsOpen(false);
+            return;
+          }
           setLines((previous) => previous.filter((line) => !line.pelvicAnalysisId));
           setAngles((previous) => previous.filter((angle) => !angle.pelvicAnalysisId));
           setCircles((previous) => previous.filter((circle) => !circle.pelvicAnalysisId));
@@ -19034,6 +19166,7 @@ export default function XrayCalibrationWorkspace({
       appendCenterFinderCircle,
       appendCircleMeasurement,
       appendLineMeasurement,
+      regeneratePelvicGeometry,
       captureMobilePointer,
       centerLockPlacementLayerIds,
       canvasAnatomySide,
@@ -22536,15 +22669,15 @@ export default function XrayCalibrationWorkspace({
     setNotice("Group layer dibuka.");
   }, [selectedCutLayerIds.length, selectedCutLayers]);
 
-  const duplicateSelectedCutLayer = useCallback(() => {
-    if (!selectedCutLayerIds.length) {
+  const duplicateSelectedCutLayer = useCallback(({ layerId } = {}) => {
+    const orderedSelection = cutLayers.filter((layer) =>
+      layerId == null ? selectedCutLayerIdsSet.has(layer.id) : layer.id === layerId,
+    );
+    if (!orderedSelection.length) {
       setNotice("Pilih layer dulu untuk diduplikasi.");
       return;
     }
 
-    const orderedSelection = cutLayers.filter((layer) =>
-      selectedCutLayerIdsSet.has(layer.id),
-    );
     const nextGroupId =
       orderedSelection.length > 1 ? createTemplatingId() : null;
     const duplicatedLayers = orderedSelection.map((layer, index) => {
@@ -22571,7 +22704,7 @@ export default function XrayCalibrationWorkspace({
         ? `${duplicatedLayers.length} layer berhasil diduplikasi dengan offset.`
         : `Layer #${orderedSelection[0].id} berhasil diduplikasi dengan offset.`,
     );
-  }, [cutLayers, selectedCutLayerIds.length, selectedCutLayerIdsSet]);
+  }, [cutLayers, selectedCutLayerIdsSet]);
 
   const removeSelectedCutLayer = useCallback(() => {
     if (!selectedCutLayerIds.length) {
@@ -23267,6 +23400,7 @@ export default function XrayCalibrationWorkspace({
             template.transparentWhiteBackground,
           ),
           implantViewMode: template.implantViewMode || null,
+          implantLibraryItemId: template.implantLibraryItemId || null,
           placement: template.placement || null,
         });
       } catch {
@@ -23325,6 +23459,7 @@ export default function XrayCalibrationWorkspace({
           implantItem.transparentWhiteBackground,
         ),
         implantViewMode: implantItem.implantViewMode || null,
+        implantLibraryItemId: implantItem.id,
         placement: /^normmed-(femoral|tibial)-/.test(String(implantItem.id))
           ? { ...placement, contrast: 150, level: 150, opacity: 1,
               tkaImplantBone: String(implantItem.id).startsWith("normmed-femoral-") ? "femoral" : "tibial",
@@ -23485,6 +23620,9 @@ export default function XrayCalibrationWorkspace({
                 image: nextImage,
                 imageSrc: nextImageSrc,
                 name: selectedImplantLibraryItem.label,
+                implantLibraryItemId: selectedImplantLibraryItem.id,
+                cupConfig: undefined,
+                cupLinerSeparate: false,
                 sourceX: srcX,
                 sourceY: srcY,
                 sourceWidth: srcW,
@@ -23874,11 +24012,13 @@ export default function XrayCalibrationWorkspace({
 
     return cutLayers.map((layer) => {
       const size = getLayerDisplaySize(layer);
+      const bounds = formatLayerSize(size.width, size.height);
+      const cupOrLiner = layer.implantLibraryItemId === leftCupPresetItem.id || layer.implantLibraryItemId === "tha-v5-liner";
       return {
         id: layer.id,
         name: layer.name || `Layer #${layer.id}`,
         kind: getLayerDefaultName(layer),
-        size: formatLayerSize(size.width, size.height),
+        size: cupOrLiner ? `Batas overlay ${bounds}` : bounds,
         opacity: `${Math.round((layer.opacity ?? 1) * 100)}%`,
         contrast: `${Math.round(clamp(Number(layer.contrast ?? 100), 10, 300))}%`,
         level: `${Math.round(clamp(Number(layer.level ?? 100), 10, 300))}%`,
@@ -27174,6 +27314,7 @@ export default function XrayCalibrationWorkspace({
     ? simpleMobileNavigationTabs
     : advancedMobileNavigationTabs;
   const planningSession = planningSessions[planningProcedure];
+  const planningCalibrationLabel = calibrationMode === "magnification" ? "Magnifikasi" : calibrationMode === "zoom" ? "Faktor zoom" : "Garis referensi";
   const planningMeasurements = useMemo(() => {
     if (!isPlanningLayout) return [];
     const linear = (pixels) => (hasCalibration ? pixels * mmPerPixel : null);
@@ -27751,8 +27892,321 @@ export default function XrayCalibrationWorkspace({
     }
   };
 
+  const placedImplantItems = useMemo(() => {
+    const items = new Map();
+    for (const layer of cutLayers) {
+      const item = layer.implantLibraryItemId
+        ? layer.implantLibraryItemId === leftCupPresetItem.id
+          ? getLeftCupImplant(layer.cupLinerSeparate ? { ...layer.cupConfig, showLiner: false } : layer.cupConfig)
+          : getThaFemoralItem(layer.implantLibraryItemId) || getImplantLibraryItemById(layer.implantLibraryItemId, LOCAL_IMPLANT_LIBRARY)
+        : layer.autoScaleFromCalibration
+          ? LOCAL_IMPLANT_LIBRARY.find((entry) => entry.label === layer.name)
+          : null;
+      if (item) items.set(layer.id, item);
+    }
+    return items;
+  }, [cutLayers]);
+
+  const planningSummary = image && hasCalibration && (patientCaseManagerOpen || preOpReportModalOpen)
+    ? buildPlanningSummary({
+      procedure: planningProcedure,
+      session: planningSession,
+      measurements: planningMeasurements,
+      layers: cutLayers,
+      implantItems: [...placedImplantItems.values()],
+      mmPerPixel,
+      calibrationLabel: planningCalibrationLabel,
+    })
+    : null;
+
+  const addLeftCupPreset = async (values, layerId = null) => {
+    if (cupPresetPending.current || !image || !hasCalibration || (layerId === null && planningSession.side !== "left")) return;
+    cupPresetPending.current = true;
+    setCupPresetBusy(true);
+    try {
+      const config = normalizeLeftCupConfig(values);
+      const sourceLayer = cutLayers.find((layer) => layer.id === layerId);
+      const shellOnly = sourceLayer?.cupLinerSeparate;
+      const renderConfig = shellOnly ? { ...config, showLiner: false } : config;
+      const implant = getLeftCupImplant(renderConfig);
+      const { imageSrc, footprintMm } = await renderLeftCupPreset(renderConfig);
+      const { image: layerImage } = await loadImageFromCandidates([imageSrc]);
+      if (layerId !== null) {
+        if (!cutLayers.some((layer) => layer.id === layerId && layer.implantLibraryItemId === implant.id)) return false;
+        const width = layerImage.naturalWidth;
+        const height = layerImage.naturalHeight;
+        setCutLayers((layers) => layers.map((layer) => {
+          if (layer.id !== layerId || layer.implantLibraryItemId !== implant.id) return layer;
+          const scale = footprintMm / (layer.physicalWidthMm || 80);
+          const previousLabel = getLeftCupImplant(shellOnly ? { ...layer.cupConfig, showLiner: false } : layer.cupConfig).label;
+          const name = layer.name?.startsWith(previousLabel)
+            ? implant.label + layer.name.slice(previousLabel.length)
+            : layer.name || implant.label;
+          return {
+            ...layer,
+            name,
+            cupConfig: config,
+            image: layerImage,
+            imageSrc,
+            sourceX: 0,
+            sourceY: 0,
+            sourceWidth: width,
+            sourceHeight: height,
+            displayWidth: layer.displayWidth * scale,
+            displayHeight: layer.displayHeight * scale,
+            physicalWidthMm: footprintMm,
+            physicalHeightMm: footprintMm,
+            physicalSizeLabel: `${footprintMm} x ${footprintMm} mm`,
+          };
+        }));
+        setNotice("Pengaturan Cup 3D diperbarui.");
+        return true;
+      }
+      return addImageAsWorkspaceLayer({
+        layerImage,
+        imageSrc,
+        name: implant.label,
+        noticeText: "Proyeksi Cup 3D kiri ditambahkan. Geser layer ke posisi yang diinginkan.",
+        autoScaleFromCalibration: true,
+        physicalWidthMm: footprintMm,
+        physicalHeightMm: footprintMm,
+        implantLibraryItemId: implant.id,
+        cupConfig: config,
+        placement: { opacity: 1, lockScale: true },
+      });
+    } catch {
+      setNotice("Model Cup 3D gagal dimuat. Coba lagi.");
+      return false;
+    } finally {
+      cupPresetPending.current = false;
+      setCupPresetBusy(false);
+    }
+  };
+
+  const addThaLinerGroup = async (config, cupId) => {
+    const cup = cutLayers.find((layer) => layer.id === cupId);
+    if (!image || !hasCalibration || planningProcedure !== "hip" || planningSession.side !== "left" ||
+        cup?.implantLibraryItemId !== leftCupPresetItem.id || cup.cupLinerSeparate) return false;
+
+    try {
+      const cupConfig = normalizeLeftCupConfig(cup.cupConfig);
+      const linerConfig = { ...cupConfig, liner: config.liner, lipRotation: config.lipRotation, showLiner: true, explodedMm: 0 };
+      const shellConfig = { ...cupConfig, showLiner: false };
+      const [shell, liner, femoral] = await Promise.all([
+        renderLeftCupPreset(shellConfig),
+        renderLeftCupPreset(linerConfig, true),
+        renderThaFemoralPair({ ...config, side: "left", cup: linerConfig }),
+      ]);
+      const parts = [{
+        imageSrc: liner.imageSrc,
+        widthMm: liner.footprintMm,
+        heightMm: liner.footprintMm,
+        offsetX: 0,
+        offsetY: 0,
+        item: { id: "tha-v5-liner", label: `Liner 3D · Ø${cupConfig.size} mm · ${config.liner}°` },
+      }, ...femoral];
+      const [shellImage, ...images] = await Promise.all(
+        [shell, ...parts].map(({ imageSrc }) => loadImageFromCandidates([imageSrc])),
+      );
+      const angle = Number(cup.rotation || 0);
+      const rad = angle * Math.PI / 180;
+      const scaleX = 1 / mmPerPixel;
+      const scaleY = scaleX;
+      const groupId = createTemplatingId();
+      const firstId = nextCutLayerIdRef.current;
+
+      for (const [index, part] of parts.entries()) {
+        const x = part.offsetX * scaleX * (cup.flipX ? -1 : 1);
+        const y = part.offsetY * scaleY * (cup.flipY ? -1 : 1);
+        const added = addImageAsWorkspaceLayer({
+          layerImage: images[index].image,
+          imageSrc: part.imageSrc,
+          name: part.item.label,
+          implantLibraryItemId: part.item.id,
+          physicalWidthMm: part.widthMm,
+          physicalHeightMm: part.heightMm,
+          autoScaleFromCalibration: true,
+          placement: {
+            x: cup.centerX + Math.cos(rad) * x - Math.sin(rad) * y,
+            y: cup.centerY + Math.sin(rad) * x + Math.cos(rad) * y,
+            rotation: angle, flipX: cup.flipX, flipY: cup.flipY, opacity: cup.opacity,
+            lockScale: true, groupId, thaCupId: index === 0 ? cup.id : null,
+            thaSettings: index === 0 ? config : undefined, knownScale: true, silent: true,
+          },
+        });
+        if (!added) return false;
+      }
+
+      setCutLayers((layers) => layers.map((layer) => layer.id === cup.id ? {
+        ...layer,
+        image: shellImage.image,
+        imageSrc: shell.imageSrc,
+        sourceX: 0,
+        sourceY: 0,
+        sourceWidth: shellImage.image.naturalWidth,
+        sourceHeight: shellImage.image.naturalHeight,
+        cupLinerSeparate: true,
+        groupId: null,
+        displayWidth: shell.footprintMm / mmPerPixel,
+        displayHeight: shell.footprintMm / mmPerPixel,
+        physicalWidthMm: shell.footprintMm,
+        physicalHeightMm: shell.footprintMm,
+        autoScaleFromCalibration: true,
+        lockScale: true,
+        name: getLeftCupImplant(shellConfig).label,
+      } : layer));
+      setPlanningGroupNames((previous) => ({ ...previous, [groupId]: "Liner + Head + Stem 3D" }));
+      setSelectedCutLayerId(firstId);
+      setSelectedCutLayerExtraIds([firstId + 1, firstId + 2]);
+      setNotice("Liner, Head, dan Stem ditambahkan sebagai grup. Geser grup pada kanvas.");
+      return true;
+    } catch {
+      setNotice("Model Liner, Head, atau Stem gagal dimuat.");
+      return false;
+    }
+  };
+
+  const seatThaLinerGroup = (cupId) => {
+    const cup = cutLayers.find((layer) => layer.id === cupId && layer.cupLinerSeparate);
+    if (!cup || !hasCalibration) return;
+    const cupDiameter = normalizeLeftCupConfig(cup.cupConfig).size;
+    const liners = cutLayers.filter((layer) => layer.implantLibraryItemId === "tha-v5-liner" && layer.groupId);
+    const legacyMatch = (liner) => liner.thaCupId == null && liner.name?.includes(`Ø${cupDiameter} mm`);
+    const candidates = liners.filter((liner) => liner.thaCupId === cup.id || legacyMatch(liner));
+    const linked = candidates.filter((liner) => liner.thaCupId === cup.id);
+    const liner = candidates.find((item) => item.groupId === selectedCutLayer?.groupId)
+      || (linked.length === 1 ? linked[0] : candidates.length === 1 ? candidates[0] : null);
+    if (!liner) {
+      setNotice("Pilih layer Liner dari grup THA yang sesuai, lalu tekan Pasang ke Cup.");
+      return;
+    }
+    const members = cutLayers.filter((layer) => layer.groupId === liner.groupId &&
+      (layer.id === liner.id || getThaFemoralItem(layer.implantLibraryItemId)));
+    if (!members.some((layer) => layer.implantLibraryItemId?.startsWith("tha-v5-head-")) ||
+        !members.some((layer) => layer.implantLibraryItemId?.startsWith("tha-v5-stem-"))) {
+      setNotice("Grup memerlukan Liner, Head, dan Stem untuk dipasang ke Cup.");
+      return;
+    }
+    const memberIds = new Set(members.map((layer) => layer.id));
+    const linerAngle = Number(liner.rotation || 0);
+    const cupAngle = Number(cup.rotation || 0);
+    const fromAngle = -linerAngle * Math.PI / 180;
+    const toAngle = cupAngle * Math.PI / 180;
+    const mirrorX = Boolean(liner.flipX) !== Boolean(cup.flipX);
+    const mirrorY = Boolean(liner.flipY) !== Boolean(cup.flipY);
+    setCutLayers((layers) => layers.map((layer) => {
+      if (!memberIds.has(layer.id)) return layer;
+      const dx = layer.centerX - liner.centerX;
+      const dy = layer.centerY - liner.centerY;
+      const x = (dx * Math.cos(fromAngle) - dy * Math.sin(fromAngle)) * (mirrorX ? -1 : 1);
+      const y = (dx * Math.sin(fromAngle) + dy * Math.cos(fromAngle)) * (mirrorY ? -1 : 1);
+      const rotation = Number(layer.rotation || 0) - linerAngle;
+      return {
+        ...layer,
+        ...(layer.id === liner.id ? { thaCupId: cup.id } : {}),
+        centerX: cup.centerX + x * Math.cos(toAngle) - y * Math.sin(toAngle),
+        centerY: cup.centerY + x * Math.sin(toAngle) + y * Math.cos(toAngle),
+        rotation: cupAngle + (mirrorX !== mirrorY ? -rotation : rotation),
+        flipX: Boolean(layer.flipX) !== mirrorX,
+        flipY: Boolean(layer.flipY) !== mirrorY,
+      };
+    }));
+    setPlanningMultiSelection(null);
+    setSelectedCutLayerId(liner.id);
+    setSelectedCutLayerExtraIds(members.filter((item) => item.id !== liner.id).map((item) => item.id));
+    setNotice("Grup Liner, Head, dan Stem disejajarkan kembali ke shell Cup.");
+  };
+
+  const thaGroups = cutLayers.filter((layer) => layer.implantLibraryItemId === "tha-v5-liner" && layer.groupId)
+    .flatMap((liner) => {
+      const settings = getThaAssemblySettings(liner, cutLayers);
+      return settings ? [{
+        id: liner.id, cupId: liner.thaCupId,
+        seated: seatedThaAssemblies.some((item) => item.liner.id === liner.id),
+        previewReady: seatedThaAssemblies.some((item) => item.liner.id === liner.id && seatedThaImages[item.key]),
+        memberIds: cutLayers.filter((layer) => layer.groupId === liner.groupId).map((layer) => layer.id),
+        settings,
+      }] : [];
+    });
+
+  const updateThaOrientation = async (linerId, values) => {
+    const liner = cutLayers.find((layer) => layer.id === linerId && layer.implantLibraryItemId === "tha-v5-liner");
+    if (!liner || !hasCalibration) return false;
+    const group = cutLayers.filter((layer) => layer.groupId === liner.groupId);
+    const previous = getThaAssemblySettings(liner, group);
+    const settings = getThaAssemblySettings({ ...liner, thaSettings: values }, group);
+    if (!previous || !settings) return false;
+    const linerChanged = previous.liner !== settings.liner || previous.lipRotation !== settings.lipRotation;
+    const cup = cutLayers.find((layer) => layer.id === liner.thaCupId && layer.cupLinerSeparate);
+    const cupConfig = normalizeLeftCupConfig(cup?.cupConfig);
+    const linerConfig = { ...cupConfig, liner: settings.liner, lipRotation: settings.lipRotation, showLiner: true, explodedMm: 0 };
+    try {
+      const [linerProjection, femoral] = await Promise.all([
+        linerChanged ? renderLeftCupPreset(linerConfig, true) : null,
+        renderThaFemoralPair({ ...settings, side: "left", cup: linerConfig }),
+      ]);
+      const replacements = new Map();
+      const candidates = femoral.map((part) => ({
+        part, member: group.find((layer) => layer.implantLibraryItemId === part.item.id),
+      }));
+      if (linerProjection) candidates.push({ member: liner, part: {
+        ...linerProjection, widthMm: linerProjection.footprintMm, heightMm: linerProjection.footprintMm,
+        offsetX: 0, offsetY: 0,
+      } });
+      await Promise.all(candidates.map(async ({ part, member }) => {
+        if (!member) return;
+        const { image } = await loadImageFromCandidates([part.imageSrc]);
+        replacements.set(member.id, { ...part, image });
+      }));
+      setCutLayers((layers) => {
+        const anchor = layers.find((layer) => layer.id === liner.id && layer.groupId === liner.groupId);
+        if (!anchor) return layers;
+        const theta = Number(anchor.rotation || 0) * Math.PI / 180;
+        return layers.map((layer) => {
+          if (layer.groupId !== anchor.groupId) return layer;
+          const part = replacements.get(layer.id);
+          if (!part) return layer.id === anchor.id ? { ...layer, thaSettings: settings } : layer;
+          const x = part.offsetX / mmPerPixel * (anchor.flipX ? -1 : 1);
+          const y = part.offsetY / mmPerPixel * (anchor.flipY ? -1 : 1);
+          return {
+            ...layer,
+            ...(layer.id === anchor.id ? {
+              thaSettings: settings,
+              name: `Liner 3D · Ø${cupConfig.size} mm · ${settings.liner}°`,
+            } : {}),
+            image: part.image, imageSrc: part.imageSrc,
+            sourceX: 0, sourceY: 0, sourceWidth: part.image.naturalWidth, sourceHeight: part.image.naturalHeight,
+            physicalWidthMm: part.widthMm, physicalHeightMm: part.heightMm,
+            physicalSizeLabel: `${part.widthMm} x ${part.heightMm} mm`,
+            displayWidth: part.widthMm / mmPerPixel, displayHeight: part.heightMm / mmPerPixel,
+            centerX: anchor.centerX + Math.cos(theta) * x - Math.sin(theta) * y,
+            centerY: anchor.centerY + Math.sin(theta) * x + Math.cos(theta) * y,
+            rotation: anchor.rotation, flipX: anchor.flipX, flipY: anchor.flipY,
+          };
+        });
+      });
+      setNotice("Orientasi grup THA diperbarui.");
+      return true;
+    } catch {
+      setNotice("Orientasi grup THA gagal diperbarui.");
+      return false;
+    }
+  };
+
   const planningActions = {
     openPracticeImage,
+    addLeftCupPreset,
+    addThaLinerGroup,
+    seatThaLinerGroup,
+    thaGroups,
+    updateThaOrientation,
+    previewThaStem,
+    cupPresetBusy,
+    duplicateCupLayer: (layerId) => duplicateSelectedCutLayer({ layerId }),
+    savePlanningCase: () => {
+      setOpenNewPlanningCase(true);
+      setPatientCaseManagerOpen(true);
+    },
     upload: () => mainUploadInputRef.current?.click(),
     importJson: () => planningImportInputRef.current?.click(),
     addPhoto: () => canvasPhotoUploadInputRef.current?.click(),
@@ -45535,6 +45989,8 @@ export default function XrayCalibrationWorkspace({
             practiceImageLoading={practiceImageLoading}
             hasImage={Boolean(image)}
             calibrated={hasCalibration}
+            mmPerPixel={mmPerPixel}
+            calibrationLabel={planningCalibrationLabel}
             calibrationOpen={simpleCalibrationModalOpen}
             isPhoneViewport={isMobileViewport && !isTabletViewport}
             tools={planningTools}
@@ -45836,6 +46292,14 @@ export default function XrayCalibrationWorkspace({
               const layer = cutLayers.find((item) => item.id === row.id);
               return {
                 ...row,
+                centerX: layer?.centerX,
+                centerY: layer?.centerY,
+                implantLibraryItem: placedImplantItems.get(row.id),
+                cupConfig: layer?.implantLibraryItemId === leftCupPresetItem.id ? normalizeLeftCupConfig(layer.cupConfig) : null,
+                cupLinerSeparate: Boolean(layer?.cupLinerSeparate),
+                physicalWidthMm: layer?.physicalWidthMm,
+                displayWidthPx: layer?.displayWidth,
+                autoScaleFromCalibration: Boolean(layer?.autoScaleFromCalibration),
                 hidden: Boolean(layer?.hidden),
                 locked: Boolean(layer?.lockScale),
                 rotationLocked: Boolean(layer?.lockRotation),
@@ -45894,7 +46358,7 @@ export default function XrayCalibrationWorkspace({
             }}
             onScaleLayer={scaleSelectedLayerBy}
             onMoveLayer={moveCutLayerInStack}
-            onDuplicateLayer={duplicateSelectedCutLayer}
+            onDuplicateLayer={() => duplicateSelectedCutLayer()}
             onUpdateLayer={(id, patch) => {
               const layer = cutLayers.find((item) => item.id === id);
               if ("rotation" in patch && layer?.lockRotation) {
@@ -52074,6 +52538,7 @@ export default function XrayCalibrationWorkspace({
                   mobileMeasurementToolActive ? (
                     <motion.div
                       key="mobile-measure-quick-toolbar"
+                      data-mobile-measure-toolbar=""
                       initial={{ opacity: 0, y: 12, scale: 0.98 }}
                       animate={{ opacity: 1, x: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 10, scale: 0.98 }}
@@ -53833,6 +54298,7 @@ export default function XrayCalibrationWorkspace({
           isOpen={preOpReportModalOpen}
           onClose={() => setPreOpReportModalOpen(false)}
           procedure={planningProcedure}
+          planningSummary={planningSummary}
           measurementRows={measurementRows}
           templateInventoryRows={templateInventoryRows}
           hkaSets={hkaSets}
@@ -53849,8 +54315,13 @@ export default function XrayCalibrationWorkspace({
       {patientCaseManagerOpen && (
         <PatientCaseManager
           isOpen={patientCaseManagerOpen}
-          onClose={() => setPatientCaseManagerOpen(false)}
+          openNewCase={openNewPlanningCase}
+          onClose={() => {
+            setOpenNewPlanningCase(false);
+            setPatientCaseManagerOpen(false);
+          }}
           onNavigate={(target) => {
+            setOpenNewPlanningCase(false);
             setPatientCaseManagerOpen(false);
             if (target === "measurements") {
               setCaseNavigationRequest({ target, id: Date.now() });
@@ -53873,6 +54344,7 @@ export default function XrayCalibrationWorkspace({
             mainImageFileRef.current = null;
             setMainImageSrc(loaded.src);
             setHasTemporaryMainImage(false);
+            setOpenNewPlanningCase(false);
             setPatientCaseManagerOpen(false);
             if (isSimpleUiMode) openSimpleCalibrationModal();
           }}
@@ -53933,7 +54405,11 @@ export default function XrayCalibrationWorkspace({
           }}
           currentSession={{
             projectFn: image ? buildPortablePlanningProject : null,
-            operativeSide: savedCupAssessment?.side || "",
+            operativeSide: planningSession.side || savedCupAssessment?.side || "",
+            procedure: planningProcedure,
+            planningSummary,
+            hipPlan: planningProcedure === "hip" ? planningSession.hipPlan : null,
+            kneePlan: planningProcedure === "tka" ? planningSession.kneePlan : null,
             imageName,
             measurementCount: measurementRows.length,
             templateCount: templateInventoryRows.length,
@@ -53942,14 +54418,7 @@ export default function XrayCalibrationWorkspace({
               .filter((r) => r?.absoluteDeviation !== null),
             implant: selectedImplantLibraryItem,
             cupAssessment: savedCupAssessment,
-            // All implant layers placed on canvas (may have multiple: femoral + tibial + insert, etc.)
-            implantLayers: cutLayers
-              .map((l) => l.implantLibraryItem)
-              .filter(Boolean)
-              .filter(
-                (item, idx, arr) =>
-                  arr.findIndex((x) => x.id === item.id) === idx,
-              ),
+            implantLayers: [...placedImplantItems.values()],
             snapshotFn: () => {
               const c = createReportCanvasSnapshotRef.current?.("simpan kasus", {
                 exportScale: 0.5,
@@ -54982,9 +55451,7 @@ export default function XrayCalibrationWorkspace({
         measurementRows={measurementRows}
         lines={lines}
         mmPerPixel={mmPerPixel}
-        implantLibraryItems={cutLayers
-          .map((l) => l.implantLibraryItem)
-          .filter(Boolean)}
+        implantLibraryItems={[...placedImplantItems.values()]}
         onSelectImplant={(item) => {
           if (item?.type) setSelectedImplantType(item.type);
           if (item?.id) setSelectedImplantLibraryId(item.id);

@@ -471,7 +471,7 @@ export function buildPelvicAnalysisMeasurements(
       pelvicAnalysisId: analysisId,
     };
   };
-  // Center-edge angle (Wiberg): angle between a vertical ray from HC (always
+  // Lateral center-edge angle to the sourcil: angle between a vertical ray from HC (always
   // pointing superiorly — smaller image-Y — regardless of which side of the
   // inter-teardrop line HC happens to sit on) and the ray from HC to AL
   // (lateral sourcil edge). Using the ITD perpendicular's *projection foot*
@@ -485,7 +485,8 @@ export function buildPelvicAnalysisMeasurements(
       !isFinitePoint(hc) ||
       !isFinitePoint(al) ||
       !isFinitePoint(tdRight) ||
-      !isFinitePoint(tdLeft)
+      !isFinitePoint(tdLeft) ||
+      Math.hypot(al.x - hc.x, al.y - hc.y) === 0
     ) return null;
     const verticalPoint = getUpwardPerpendicularPoint(
       hc,

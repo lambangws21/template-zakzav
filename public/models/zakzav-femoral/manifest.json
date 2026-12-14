@@ -1,0 +1,81 @@
+{
+  "unit": "meter",
+  "headOrigin": "sphere center",
+  "headBoreAxis": [
+    0,
+    -1,
+    0
+  ],
+  "stemOrigin": "neutral head center estimate based on offset +0 and marker in AP; not verified taper fit",
+  "stemNeckAxis": [
+    0.7071067811865475,
+    0.7071067811865475,
+    0.0
+  ],
+  "stemClinicalDimensionsVerified": false,
+  "headBoreVerified": false,
+  "models": [
+    {
+      "file": "head-28-metal.glb",
+      "extent_mm": [
+        28.0,
+        25.4891,
+        28.0
+      ],
+      "watertight": true,
+      "triangles": 12864
+    },
+    {
+      "file": "head-28-ceramic.glb",
+      "extent_mm": [
+        28.0,
+        25.4891,
+        28.0
+      ],
+      "watertight": true,
+      "triangles": 12864
+    },
+    {
+      "file": "head-32-metal.glb",
+      "extent_mm": [
+        32.0,
+        29.8564,
+        32.0
+      ],
+      "watertight": true,
+      "triangles": 12864
+    },
+    {
+      "file": "head-32-ceramic.glb",
+      "extent_mm": [
+        32.0,
+        29.8564,
+        32.0
+      ],
+      "watertight": true,
+      "triangles": 12864
+    },
+    {
+      "file": "head-36-metal.glb",
+      "extent_mm": [
+        36.0,
+        34.1245,
+        36.0
+      ],
+      "watertight": true,
+      "triangles": 12864
+    },
+    {
+      "file": "head-36-ceramic.glb",
+      "extent_mm": [
+        36.0,
+        34.1245,
+        36.0
+      ],
+      "watertight": true,
+      "triangles": 12864
+    }
+  ],
+  "stemProfiles": "stem-profiles.json",
+  "stemSource": "Normmed Standard Stem Sizer PDFs 0\u201310, two-view reconstruction"
+}

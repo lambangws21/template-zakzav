@@ -4,6 +4,8 @@ import { useState, useCallback, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import RichTextEditor, { richTextToPlainText } from "./RichTextEditor";
+import { formatPlanningValue } from "@/lib/planningWorkspace";
+import { planningSummaryLines } from "@/lib/planningSummary";
 import { classifyImplantAccuracy } from "@/lib/implantAccuracy";
 import {
   X,
@@ -48,6 +50,7 @@ async function generatePreOpPDF({
   canvasDataUrl,
   imageName,
   prefillCase = null,
+  planningSummary = null,
   cupAssessment = null,
   tkaResectionPlan = null,
   tkaSizePredictions = null,
@@ -445,6 +448,26 @@ async function generatePreOpPDF({
     cursor += 2;
   }
 
+  const summary = prefillCase?.planningSummary || planningSummary;
+  if (summary) {
+    addNewPageIfNeeded(20);
+    setFont(10, "bold");
+    setColor(NAVY);
+    doc.text("RINGKASAN RENCANA", MARGIN + 2, cursor + 5);
+    cursor += 10;
+
+    const measurementLines = summary.measurements.map(({ key, unit, initial, value }) =>
+      `${key}: awal ${formatPlanningValue(initial, unit)} | saat disimpan ${formatPlanningValue(value, unit)}`);
+    setFont(8);
+    for (const entry of [...planningSummaryLines(summary), ...measurementLines]) {
+      const lines = doc.splitTextToSize(entry, CONTENT_W - 4);
+      addNewPageIfNeeded(lines.length * 4);
+      doc.text(lines, MARGIN + 2, cursor + 3);
+      cursor += lines.length * 4;
+    }
+    cursor += 5;
+  }
+
   // ════════════════════════════════════════════════
   // MEASUREMENTS TABLE (only when no prefillCase)
   // ════════════════════════════════════════════════
@@ -699,6 +722,7 @@ export default function PreOpReportModal({
   tkaSizePredictions = null,
   // Optional: pre-fill from a saved patient case
   prefillCase = null,
+  planningSummary = null,
 }) {
   const [patientInfo, setPatientInfo] = useState({
     patientName: "",
@@ -821,6 +845,7 @@ export default function PreOpReportModal({
         canvasDataUrl,
         imageName,
         prefillCase,
+        planningSummary,
         cupAssessment,
         tkaResectionPlan,
         tkaSizePredictions,
@@ -849,7 +874,7 @@ export default function PreOpReportModal({
     } finally {
       setGenerating(false);
     }
-  }, [patientInfo, measurementRows, templateInventoryRows, hkaSummary, selectedImplantLibraryItem, imageName, getCanvasSnapshot, prefillCase, cupAssessment, tkaResectionPlan, tkaSizePredictions]);
+  }, [patientInfo, measurementRows, templateInventoryRows, hkaSummary, selectedImplantLibraryItem, imageName, getCanvasSnapshot, prefillCase, planningSummary, cupAssessment, tkaResectionPlan, tkaSizePredictions]);
 
   if (typeof document === "undefined") return null;
 

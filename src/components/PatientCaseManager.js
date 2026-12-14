@@ -46,6 +46,8 @@ import {
 } from "lucide-react";
 import PostOpDataModal from "./PostOpDataModal";
 import TemplatingAnalytics from "./TemplatingAnalytics";
+import { formatPlanningValue } from "@/lib/planningWorkspace";
+import { planningSummaryLines } from "@/lib/planningSummary";
 import PreOpReportModal from "./PreOpReportModal";
 import CaseFullReportModal from "./CaseFullReportModal";
 import CaseCompareModal from "./CaseCompareModal";
@@ -56,7 +58,7 @@ import RichTextEditor, { richTextToPlainText } from "./RichTextEditor";
 import { readCaseProject, removeCaseDraft, removeCaseProject, saveCaseProject } from "@/lib/xray/caseWorkspaceStorage";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT } from "@/lib/googleSheetImageUtils";
-import { getCaseSizeMatch, normalizeSizeValue, parseSizeSelection } from "@/lib/preOpSizing.mjs";
+import { getCaseSizeMatch, getCatalogComponentSizes, normalizeSizeValue, parseSizeSelection } from "@/lib/preOpSizing.mjs";
 
 const STORAGE_KEY = "zakzav_patient_cases_v1";
 const APPS_SCRIPT_URL = DEFAULT_GOOGLE_SHEET_IMAGE_ENDPOINT;
@@ -206,6 +208,7 @@ function mergeCaseMetadata(remote, local) {
   if (!local) return remote;
   return {
     ...remote,
+    planningSummary: remote.planningSummary || local.planningSummary,
     ...(local._localSnapshotOverride ? { snapshot: local.snapshot, _localSnapshotOverride: true } : {}),
     patientRecordId: remote.patientRecordId || local.patientRecordId,
     operativeSide: remote.operativeSide || local.operativeSide,
@@ -408,29 +411,18 @@ function describeSizeSelection(value) {
 function buildPreOpSizesFromSession(session, procType) {
   const sizes = {};
   const items = (session?.implantLayers || []).filter(Boolean);
-  if (session?.implant && !items.some((item) => item.id === session.implant.id)) items.push(session.implant);
+  if (!session?.planningSummary && session?.implant && !items.some((item) => item.id === session.implant.id)) items.push(session.implant);
 
-  items.forEach((item) => {
-    const description = `${item.label || ""} ${item.system || ""} ${item.role || ""}`.toLowerCase();
-    const rawSize = item.size;
-    const exactSize = typeof rawSize === "number" || Boolean(parseSizeSelection(rawSize));
-    const labelSize = String(item.label || "").match(/\bsize\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?)\b/i)?.[1];
-    const size = exactSize ? normalizeSizeValue(rawSize) : labelSize ? normalizeSizeValue(labelSize) : "";
-    if (!size) return;
+  Object.assign(sizes, getCatalogComponentSizes(items, procType));
 
-    if (procType === "tka") {
-      if (/\bfemoral\b/.test(description)) sizes.femoral = size;
-      else if (/\b(tibial|tibia|baseplate|tray)\b/.test(description)) sizes.tibial = size;
-      return;
-    }
-
-    if (procType === "tha" || procType === "hemi") {
-      if (/\bstem\b/.test(description)) sizes.stem = size;
-      else if (/\b(bipolar|head)\b/.test(description) && procType === "hemi") sizes.head = size;
-      else if (/\b(cup|acetabular)\b/.test(description) && procType === "tha") sizes.cup = size;
-      else if (/\bfemoral head\b/.test(description) && procType === "tha") sizes.head = size;
-    }
-  });
+  const selectedPlan = procType === "tka" ? session?.kneePlan : session?.hipPlan;
+  const components = PREOP_COMPONENTS[procType];
+  if (selectedPlan && components) {
+    [components.primary, ...components.extras].forEach(({ key }) => {
+      const value = normalizeSizeValue(selectedPlan[key]);
+      if (selectedPlan[key] != null) sizes[key] = value;
+    });
+  }
 
   return sizes;
 }
@@ -505,6 +497,7 @@ function buildCloudCreatePayload(caseData) {
     hkaSummary: Array.isArray(caseData?.hkaSummary) ? caseData.hkaSummary : [],
     hkaSummaryJson: JSON.stringify(caseData?.hkaSummary || []),
     preOpComponentsJson: JSON.stringify(caseData?.preOpComponents || {}),
+    planningSummaryJson: caseData?.planningSummary ? JSON.stringify(caseData.planningSummary) : "",
     cupAssessmentJson: caseData?.cupAssessment ? JSON.stringify(caseData.cupAssessment) : "",
     postOpPhotosJson: JSON.stringify(caseData?.postOpPhotos || []),
     prePhotosJson: JSON.stringify(caseData?.prePhotos || []),
@@ -523,6 +516,7 @@ function buildCloudUpdatePayload(caseData) {
     implantLabel: caseData?.implantLabel || "",
     preOpSizeNum: caseData?.preOpSizeNum ?? null,
     preOpComponentsJson: JSON.stringify(caseData?.preOpComponents || {}),
+    planningSummaryJson: caseData?.planningSummary ? JSON.stringify(caseData.planningSummary) : undefined,
     operationDate: caseData?.operationDate || "",
     actualImplantLabel: caseData?.actualImplantLabel || "",
     actualSizeNum: caseData?.actualSizeNum ?? null,
@@ -590,6 +584,8 @@ function mapCloudCase(raw) {
   try { postOpPhotos = raw.postOpPhotosJson ? JSON.parse(raw.postOpPhotosJson) : []; } catch {}
   let prePhotos = [];
   try { prePhotos = raw.prePhotosJson ? JSON.parse(raw.prePhotosJson) : []; } catch {}
+  let planningSummary = null;
+  try { const summary = JSON.parse(raw.planningSummaryJson || "null"); if (Array.isArray(summary?.measurements) && Number.isFinite(summary.mmPerPixel)) planningSummary = summary; } catch {}
   let preOpComponents = {};
   try { preOpComponents = raw.preOpComponentsJson ? JSON.parse(raw.preOpComponentsJson) : {}; } catch {}
   return {
@@ -617,6 +613,7 @@ function mapCloudCase(raw) {
     preOpSizeNum: raw.preOpSizeNum != null && raw.preOpSizeNum !== ""
       ? Number(raw.preOpSizeNum) : null,
     preOpComponents,
+    planningSummary,
     // Post-op data
     operationDate: raw.operationDate || "",
     actualImplantLabel: raw.actualImplantLabel || "",
@@ -1210,6 +1207,29 @@ function CaseCard({ c, onSelect, onDelete, onRetrySync, syncBusy, syncActive, se
 
 // ─── Save Form ────────────────────────────────────────────────────────────────
 
+function PlanningSummary({ summary }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-bold">Ringkasan Rencana</h3>
+      <ul className="space-y-1 break-words text-xs text-slate-300">
+        {planningSummaryLines(summary).map((line, index) => <li key={index}>{line}</li>)}
+      </ul>
+      {!!summary.measurements.length && (
+        <table className="w-full text-left text-xs tabular-nums">
+          <thead><tr><th scope="col">Metrik</th><th scope="col">Awal</th><th scope="col">Saat disimpan</th></tr></thead>
+          <tbody>{summary.measurements.map(({ key, unit, initial, value }) => (
+            <tr key={key} className="border-t border-slate-700">
+              <th scope="row" className="py-1.5 font-medium">{key}</th>
+              <td>{formatPlanningValue(initial, unit)}</td>
+              <td>{formatPlanningValue(value, unit)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 function SaveForm({ currentSession, cases = [], onSave, onCancel, onOpenExisting }) {
   const [patientName, setPatientName] = useState("");
   const [patientRecordId, setPatientRecordId] = useState("");
@@ -1218,8 +1238,15 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel, onOpenExisting
   const [duplicateReview, setDuplicateReview] = useState(false);
   const [nameFieldFocused, setNameFieldFocused] = useState(false);
   const [nameFieldHovered, setNameFieldHovered] = useState(false);
-  const [procedure, setProcedure] = useState("Total Knee Arthroplasty (TKA)");
-  const [notes, setNotes] = useState("");
+  const [procedure, setProcedure] = useState(currentSession?.procedure === "hip" ? "Total Hip Arthroplasty (THA)" : "Total Knee Arthroplasty (TKA)");
+  const [notes, setNotes] = useState(() => {
+    const isHip = currentSession?.procedure === "hip";
+    const plan = isHip ? currentSession.hipPlan : currentSession?.kneePlan;
+    const backup = String(plan?.backup || "").trim();
+    if (!backup) return "";
+    const escaped = backup.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return `<p>Ukuran cadangan ${isHip ? "Hip" : "Knee"}: ${escaped}</p>`;
+  });
   const [preOpSizes, setPreOpSizes] = useState(() => buildPreOpSizesFromSession(currentSession, getProcType(procedure)));
 
   const implantLayers = (currentSession?.implantLayers || []).filter((item) => item?.label);
@@ -1453,6 +1480,12 @@ function SaveForm({ currentSession, cases = [], onSave, onCancel, onOpenExisting
                   <option>Lainnya</option>
                 </select>
               </label>
+              {currentSession?.planningSummary && (
+                <details className="rounded-lg border border-slate-600 p-2.5">
+                  <summary className="cursor-pointer text-xs font-semibold">Tinjau ringkasan rencana</summary>
+                  <div className="mt-2"><PlanningSummary summary={{ ...currentSession.planningSummary, sizes: buildPreOpComponents(preOpSizes) }} /></div>
+                </details>
+              )}
               <label className="flex flex-col gap-1 text-xs">
                 ID pasien (opsional)
                 <input value={patientRecordId} onChange={(event) => setPatientRecordId(event.target.value)}
@@ -2085,6 +2118,7 @@ function CaseDetailModal({ caseData, startTab, projectAvailable, onOpenProject, 
   const tabItems = [
     { id: "overview", label: "Ringkasan" },
     { id: "preop", label: "Pre-Op" },
+    ...(caseData.planningSummary ? [{ id: "plan", label: "Rencana" }] : []),
     { id: "postop", label: "Post-Op" },
     { id: "compare", label: "Perbandingan" },
     { id: "report", label: "Laporan" },
@@ -2335,7 +2369,7 @@ function CaseDetailModal({ caseData, startTab, projectAvailable, onOpenProject, 
             </div>
           )}
 
-          <nav className="grid shrink-0 grid-cols-6 gap-1 border-b border-slate-800 px-2 py-1.5 sm:flex sm:px-5 sm:py-2" aria-label="Bagian detail kasus">
+          <nav className="grid shrink-0 grid-cols-6 gap-1 border-b border-slate-800 px-2 py-1.5 sm:flex sm:flex-wrap sm:px-5 sm:py-2" aria-label="Bagian detail kasus">
             {tabItems.map((item) => (
               <button key={item.id} type="button" onClick={() => setActiveTab(item.id)} aria-current={activeTab === item.id ? "true" : undefined}
                 className={`col-span-2 min-h-11 rounded-md border px-1.5 text-xs font-bold transition sm:px-4 ${activeTab === item.id ? "border-violet-400 bg-violet-600 text-white" : "border-slate-700 bg-[#0c1727] text-slate-300 hover:text-white"}`}>
@@ -2513,6 +2547,13 @@ function CaseDetailModal({ caseData, startTab, projectAvailable, onOpenProject, 
                         <p className="mt-1.5 text-[9px] text-slate-400 sm:mt-2 sm:text-[11px]">Butuh minimal 2 foto (Pre-Op dan/atau Post-Op).</p>
                       </div>
                     </div>
+                  ) : activeTab === "plan" ? (
+                    <div className="space-y-3 bg-[#0b1727] p-4 sm:p-5">
+                      <PlanningSummary summary={caseData.planningSummary} />
+                      {preOpSrc && <button type="button" onClick={() => onLightbox(preOpSrc, caseData.patientName, caseData.id)} className="block w-full rounded-lg border border-slate-700 bg-[#08111f]">
+                        <img src={preOpSrc} alt="Snapshot kanvas rencana" className="mx-auto max-h-72 object-contain" />
+                      </button>}
+                    </div>
                   ) : activeTab === "history" ? (
                     <div className="bg-[#0b1727] p-4 sm:p-5">
                       <h3 className="text-base font-bold">Riwayat kasus</h3>
@@ -2672,7 +2713,7 @@ export default function PatientCaseManager(props) {
   return <CaseAccessGate isOpen={props.isOpen} onClose={props.onClose}><PatientCaseManagerContent {...props} /></CaseAccessGate>;
 }
 
-function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLayer, onOpenInTemplating, onOpenProject, onNavigate }) {
+function PatientCaseManagerContent({ isOpen, onClose, openNewCase, currentSession, onLoadAsLayer, onOpenInTemplating, onOpenProject, onNavigate }) {
   const [cases, setCases] = useState([]);
   const lastLocalEditRef = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -2685,7 +2726,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
   const [sortOrder, setSortOrder] = useState("newest");
   const [page, setPage] = useState(1);
   const [showIncompleteAlert, setShowIncompleteAlert] = useState(true);
-  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [showSaveForm, setShowSaveForm] = useState(Boolean(openNewCase));
   const [selectedCaseId, setSelectedCaseId] = useState(null);
   const [linkedProjectId, setLinkedProjectId] = useState(null);
   const [caseDetailMinimized, setCaseDetailMinimized] = useState(false);
@@ -2853,6 +2894,7 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         ? primarySelection.value
         : String(primaryVal ?? "").trim() === "" ? buildPreOpSizeNum(currentSession) : null;
 
+      const preOpComponents = buildPreOpComponents(formData.preOpSizes);
       const caseData = {
         id: `case-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         patientName: formData.patientName || "Tanpa Nama",
@@ -2867,7 +2909,10 @@ function PatientCaseManagerContent({ isOpen, onClose, currentSession, onLoadAsLa
         hkaSummary: (currentSession?.hkaSummary || []).slice(0, 4),
         implantLabel,
         preOpSizeNum,
-        preOpComponents: buildPreOpComponents(formData.preOpSizes),
+        preOpComponents,
+        planningSummary: currentSession?.planningSummary
+          ? { ...currentSession.planningSummary, sizes: preOpComponents }
+          : null,
         snapshot,
         snapshotUrl: null,
         savedAt: new Date().toISOString(),

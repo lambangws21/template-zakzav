@@ -439,34 +439,40 @@
 .resectionSummary header button { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; color: var(--pw-text); pointer-events: auto; background: var(--pw-bg); border: 1px solid var(--pw-line); border-radius: 5px; }
 .resectionSummary header button svg { transition: transform 160ms ease; }
 .resectionSummary:not([data-minimized="true"]) header button svg { transform: rotate(180deg); }
+.planPanelBounds { position: absolute; z-index: 38; inset: 8px; pointer-events: none; }
+.planPanelBounds[data-procedure="tka"] { top: 52px; z-index: 40; }
 .preopMeasurementSummary {
-  position: absolute; z-index: 38; top: 12px; right: 12px; left: auto; width: min(380px, calc(100% - 32px));
-  max-height: min(88dvh, 820px); overflow-x: hidden; overflow-y: auto;
-  padding: 10px; color: var(--pw-text); pointer-events: none;
-  background: color-mix(in srgb, var(--pw-panel) 96%, transparent); border: 1px solid var(--pw-line);
-  border-radius: 8px; box-shadow: 0 5px 16px #0004; backdrop-filter: blur(10px);
+  position: absolute; left: var(--plan-x); top: var(--plan-y);
+  transform: translate(calc(-1 * var(--plan-x)), calc(-1 * var(--plan-y)));
+  display: flex; flex-direction: column; width: min(280px, 100%); max-height: min(100%, 460px);
+  padding: 6px; color: var(--pw-text); pointer-events: auto;
+  background: color-mix(in srgb, var(--pw-panel) 82%, transparent);
+  border: 1px solid var(--pw-line); border-radius: 12px;
+  box-shadow: 0 6px 20px #0003; backdrop-filter: blur(14px) saturate(135%);
 }
-.preopMeasurementSummary[data-minimized="true"] { width: auto; max-width: min(220px, calc(100% - 24px)); padding: 7px 8px; }
-.preopMeasurementSummary header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 7px; padding-bottom: 7px; border-bottom: 1px solid var(--pw-line); }
-.preopMeasurementSummary[data-minimized="true"] header { padding-bottom: 0; border-bottom: 0; }
-.preopMeasurementSummary header span { color: var(--pw-accent); font-size: 9px; font-weight: 750; text-transform: uppercase; }
-.preopMeasurementSummary header strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.preopMeasurementSummary header button { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; color: var(--pw-text); pointer-events: auto; background: var(--pw-bg); border: 1px solid var(--pw-line); border-radius: 5px; }
-.preopMeasurementSummary header button svg { transition: transform 160ms ease; }
-.preopMeasurementSummary:not([data-minimized="true"]) header button svg { transform: rotate(180deg); }
+.preopMeasurementSummary[data-minimized="true"] { width: max-content; max-width: 100%; }
+.preopMeasurementSummary header { display: flex; align-items: center; gap: 4px; flex: none; }
+.preopMeasurementSummary header button { display: inline-flex; min-width: 30px; min-height: 30px; align-items: center; justify-content: center; padding: 0 5px; color: var(--pw-text); background: transparent; border: 1px solid transparent; border-radius: 6px; }
+.preopMeasurementSummary header button:hover,
+.preopMeasurementSummary header button:focus-visible { background: var(--pw-raised); border-color: var(--pw-line); }
+.preopMeasurementSummary header .planPanelDragHandle { flex: 1; justify-content: flex-start; gap: 6px; font-size: 12px; cursor: grab; touch-action: none; user-select: none; }
+.planPanelDragHandle svg { color: var(--pw-accent); }
+.preopMeasurementSummary header .planPanelDragHandle:active { cursor: grabbing; }
+.preopMeasurementSummary header button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.planPanelScroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .preopMeasurementSummary ul { display: grid; gap: 5px; margin: 8px 0 0; padding: 0; list-style: none; }
-.preopMeasurementSummary > ul > li { font-size: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--pw-line); pointer-events: auto; }
-.preopMeasurementSummary > ul > li:last-child { padding-bottom: 0; border-bottom: 0; }
-.preopMeasurementSummary > ul > li details summary {
+.hipPlanMore > ul > li { font-size: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--pw-line); pointer-events: auto; }
+.hipPlanMore > ul > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.hipPlanMore > ul > li details summary {
   display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 6px;
   cursor: pointer; list-style: none;
 }
-.preopMeasurementSummary > ul > li details summary::-webkit-details-marker { display: none; }
-.preopMeasurementSummary > ul > li details[open] summary { margin-bottom: 5px; }
-.preopMeasurementSummary > ul > li i { width: 10px; height: 10px; border-radius: 2px; }
-.preopMeasurementSummary > ul > li b { display: grid; place-items: center; width: 16px; height: 16px; color: var(--pw-text); background: var(--pw-bg); border: 1px solid var(--pw-line); border-radius: 999px; font-size: 8px; font-variant-numeric: tabular-nums; }
-.preopMeasurementSummary > ul > li span { overflow-wrap: anywhere; font-weight: 650; }
-.preopMeasurementSummary > ul > li small { display: block; padding-left: 22px; color: var(--pw-muted); font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+.hipPlanMore > ul > li details summary::-webkit-details-marker { display: none; }
+.hipPlanMore > ul > li details[open] summary { margin-bottom: 5px; }
+.hipPlanMore > ul > li i { width: 10px; height: 10px; border-radius: 2px; }
+.hipPlanMore > ul > li b { display: grid; place-items: center; width: 16px; height: 16px; color: var(--pw-text); background: var(--pw-bg); border: 1px solid var(--pw-line); border-radius: 999px; font-size: 8px; font-variant-numeric: tabular-nums; }
+.hipPlanMore > ul > li span { overflow-wrap: anywhere; font-weight: 650; }
+.hipPlanMore > ul > li small { display: block; padding-left: 22px; color: var(--pw-muted); font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
 .preopResultsGrid { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--pw-line); pointer-events: auto; }
 .preopResultsHeader { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
 .preopResultsHeader > strong { color: var(--pw-accent); font-size: 9px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.02em; }
@@ -494,46 +500,11 @@
    columns even though the text had plenty of valid break points elsewhere. */
 .preopResultsGrid li button b { display: block; width: auto; height: auto; min-width: 0; min-height: 0; max-width: 100%; margin: 0; padding: 0; overflow: visible; color: var(--pw-text); background: transparent; border: 0; border-radius: 0; font-size: 15px; font-variant-numeric: tabular-nums; line-height: 1.25; text-overflow: clip; white-space: nowrap; }
 .preopResultsGrid li button small { display: block; max-width: 100%; overflow-wrap: break-word; color: var(--pw-muted); font-size: 8px; font-weight: 650; line-height: 1.3; }
-/* hipMeasurementPanel renders twice (see PlanningWorkspace.js): the desktop
-   slot keeps it exactly as before (floating overlay, absolutely positioned
-   inside .canvas via display:contents so this wrapper doesn't affect
-   layout); the mobile slot turns it into a static panel docked BELOW the
-   x-ray (sibling of .canvas in the .body grid) so the image stays visible
-   while results are open — previously the floating overlay covered the
-   whole image on mobile, so clicking Kanan/Kiri/a result had no visible
-   effect on the canvas underneath it. */
-.hipPanelDesktopSlot { display: contents; }
-.hipPanelMobileSlot { display: none; }
 @media (max-width: 699px) {
-  .body:has(.hipPanelMobileSlot) { grid-template-rows: minmax(0, 1fr) auto; }
-  .hipPanelDesktopSlot { display: none; }
-  .hipPanelMobileSlot {
-    display: block; position: relative; width: 100%; max-height: 42dvh;
-    overflow-y: auto; background: var(--pw-panel); border-top: 1px solid var(--pw-line);
-  }
-  .hipPanelMobileSlot .preopMeasurementSummary {
-    position: static; width: 100%; max-width: none; max-height: none;
-    overflow: visible; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none;
-  }
-  .hipPanelMobileSlot .preopMeasurementSummary[data-minimized="true"] { max-width: none; }
-  /* The bottom panel has the full device width to work with now (it's no
-     longer squeezed into a floating overlay), so drop the 2-column grid in
-     favor of one wide row per result — the 2-column grid at this width was
-     leaving so little room per card that the value text rendered too small
-     to read on a real device. */
-  .hipPanelMobileSlot .preopResultsGrid ul { grid-template-columns: minmax(0, 1fr); gap: 7px; }
-  .hipPanelMobileSlot .preopResultsGrid li button {
-    flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
-    min-height: 52px; padding: 10px 14px;
-  }
-  .hipPanelMobileSlot .preopResultsGrid li button span { font-size: 13px; white-space: normal; }
-  .hipPanelMobileSlot .preopResultsGrid li button b { font-size: 19px; font-weight: 800; }
-  .hipPanelMobileSlot .preopResultsGrid li button small { flex-basis: 100%; margin-top: 2px; text-align: right; font-size: 11px; }
-  .hipPanelMobileSlot .preopResultsHeader > strong { font-size: 11px; }
-  .hipPanelMobileSlot .preopResultsHeader [role="group"] button { min-height: 30px; padding: 5px 12px; font-size: 11px; }
-  .hipPanelMobileSlot ul li details summary { min-height: 40px; }
-  .hipPanelMobileSlot ul li span { font-size: 13px; }
-  .hipPanelMobileSlot { max-height: 48dvh; }
+  .canvas:has(.planPanelBounds) [data-mobile-measure-toolbar] { position: absolute; bottom: 8px; }
+  .canvas:has([data-mobile-measure-toolbar]) .planPanelBounds { bottom: 60px; }
+  .preopMeasurementSummary { width: min(230px, 100%); max-height: min(100%, 48dvh); }
+  .preopMeasurementSummary header button { min-height: 40px; min-width: 40px; }
   .preopResultsGrid li button { min-height: 44px; padding: 6px 8px; }
   .preopResultsGrid li button span { font-size: 10px; }
   .preopResultsGrid li button b { font-size: 12px; }
@@ -921,7 +892,17 @@
 .toolRail button:hover:not(:disabled), .toolRail button[data-active="true"] { color: var(--pw-accent); background: var(--pw-tint); border-color: var(--pw-accent); }
 .toolRail button:disabled { opacity: .35; }
 .canvas { background: #05080c; }
-.inspector { display: flex; min-height: 0; flex-direction: column; overflow: hidden; color: var(--pw-text); background: var(--pw-panel); border-left: 1px solid var(--pw-line); }
+.inspector { position: relative; display: flex; min-height: 0; min-width: 0; flex-direction: column; overflow: hidden; color: var(--pw-text); background: var(--pw-panel); border-left: 1px solid var(--pw-line); }
+.rightPanelControls { position: absolute; top: 8px; right: 6px; z-index: 1; display: flex; flex-direction: row-reverse; gap: 4px; }
+.rightPanelControls .button { width: 32px; min-height: 32px; justify-content: center; padding: 0; }
+.rightPanelContent:not([hidden]) { display: contents; }
+.inspector :is(.panelHeading, .inspectorHeading) { padding-right: 80px; }
+.inspectorHeading > div { min-width: 0; }
+.inspectorHeading h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 1200px) {
+  .body[data-right-panel="collapsed"] { grid-template-columns: 72px minmax(0, 1fr) 45px; }
+  .body[data-right-panel="wide"] { grid-template-columns: 72px minmax(0, 1fr) min(420px, 35vw); }
+}
 .inspectorHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 50px; padding: 7px 10px; border-bottom: 1px solid var(--pw-line); }
 .inspectorHeading small { display: block; margin-bottom: 3px; color: var(--pw-muted); font-size: 8px; text-transform: uppercase; }
 .inspectorHeading .button { border: 0; background: transparent; }
@@ -1028,6 +1009,10 @@
 .groupObjectRow span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .groupObjectRow small { color: var(--pw-muted); font-size: 9px; text-transform: capitalize; }
 .implantBrowser { width: min(720px, calc(100% - 24px)); }
+.cupPresetCard { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 8px 14px; padding: 8px 10px; border: 1px solid var(--pw-line); border-radius: 8px; background: var(--pw-raised); }
+.cupPresetCard strong { display: block; font-size: 12px; color: var(--pw-text); }
+.cupPresetCard small { display: block; margin-top: 4px; font-size: 10px; color: var(--pw-muted); }
+.cupPresetCard .button { min-height: 36px; }
 .implantBrowserBody > label:not(.searchField) { display: block; padding: 0 14px 10px; color: var(--pw-muted); }
 .searchField { display: flex; align-items: center; gap: 7px; margin: 12px 14px 8px; padding: 0 9px; color: var(--pw-muted); background: var(--pw-raised); border: 1px solid var(--pw-line); border-radius: 6px; }
 .searchField input { min-height: 38px; margin: 0; padding-inline: 0; background: transparent; border: 0; }
@@ -1910,4 +1895,106 @@
 @media (max-width: 699px) {
   .canvas .canvasGroupButton { bottom: 66px; }
   .groupModal .groupObjectRow { min-height: 44px; }
+}
+
+.planPanelBody { display: grid; gap: 5px; margin-top: 4px; pointer-events: auto; }
+.planPanelCalibration, .planPanelActions { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+.planPanelBody .button { min-height: 30px; padding: 4px 5px; font-size: 10px; }
+.planPanelBody .button svg { width: 13px; height: 13px; }
+@media (pointer: coarse) {
+  .planPanelBody .button { min-height: 40px; }
+}
+.planPanelTable { width: 100%; font-size: 11px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.planPanelTable :is(th, td) { text-align: left; padding: 3px; border-bottom: 1px solid var(--pw-line); }
+.planPanelBody summary, .hipPlanMore summary { font-size: 11px; cursor: pointer; padding-block: 8px; pointer-events: auto; }
+.planPanelFields { display: grid; gap: 6px; font-size: 11px; }
+.planPanelSizes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.planPanelSizes label { display: grid; gap: 3px; }
+.planPanelSizes label[data-wide="true"] { grid-column: 1 / -1; }
+.planPanelSizes input { width: 100%; min-height: 40px; padding: 4px 6px; border: 1px solid var(--pw-line); border-radius: 6px; background: var(--pw-bg); color: var(--pw-text); }
+
+.activeCupControls {
+  display: grid;
+  gap: 8px;
+  margin-block: 4px;
+  padding: 8px;
+  color: var(--pw-text);
+  background: var(--pw-bg);
+  border: 1px solid var(--pw-line);
+  border-radius: 8px;
+}
+.activeCupControls strong { font-size: 12px; }
+.activeCupFields { display: grid; gap: 7px; }
+.cupAngleFields, .cupSizeFields, .cupAppearanceFields {
+  display: grid;
+  gap: 5px;
+}
+.cupAppearanceFields { border-top: 1px solid var(--pw-line); padding-top: 4px; }
+.cupAppearanceValue { text-align: center; color: var(--pw-text); font-variant-numeric: tabular-nums; }
+.cupAngleRow {
+  display: grid;
+  grid-template-columns: 63px minmax(0, 1fr) 57px;
+  align-items: center;
+  gap: 6px;
+  color: var(--pw-muted);
+  font-size: 10px;
+}
+.cupAngleRow input[type="range"] {
+  padding: 0;
+  margin: 0;
+  accent-color: var(--pw-accent);
+}
+.cupSizeFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.activeCupFields label {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  color: var(--pw-muted);
+  font-size: 10px;
+}
+.activeCupControls :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 3px 5px;
+  color: var(--pw-text);
+  background: var(--pw-panel);
+  border: 1px solid var(--pw-line);
+  border-radius: 5px;
+}
+.activeCupActions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.activeCupActions .button { min-width: 0; min-height: 32px; justify-content: center; gap: 3px; padding-inline: 3px; font-size: 10px; }
+.activeCupActions .button[aria-pressed="true"] { color: var(--pw-accent); border-color: var(--pw-accent); background: var(--pw-tint); }
+@media (pointer: coarse) {
+  .activeCupControls :is(input, select, .button) { min-height: 40px; }
+  .activeCupControls :is(input, select) { font-size: 16px; }
+}
+
+.canvasThaToolbar {
+  position: absolute;
+  z-index: 41;
+  top: 52px;
+  left: 8px;
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  max-width: min(200px, 50%);
+  padding: 5px;
+  border: 1px solid var(--pw-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pw-panel) 88%, transparent);
+  color: var(--pw-text);
+}
+.canvasThaToolbar .button { min-height: 35px; white-space: normal; }
+.canvasThaToolbar small { font-size: 10px; }
+.canvasThaScale { padding: 2px 0; color: var(--pw-accent); font-size: 10px; text-align: left; }
+@media (pointer: coarse) {
+  .canvasThaToolbar .button { min-height: 40px; }
+  .canvasThaScale { min-height: 32px; }
+}
+
+.activeCupFields .cupAngleRow {
+  grid-template-columns: 63px minmax(0, 1fr) 57px;
+  align-items: center;
+  gap: 6px;
 }

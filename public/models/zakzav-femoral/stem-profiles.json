@@ -1,0 +1,564 @@
+{
+  "unit": "meter",
+  "stemOrigin": "neutral head center estimate based on offset +0 and marker in AP; not verified taper fit",
+  "axis": "+X medial, +Y proximal, +Z depth",
+  "neckAxis": [
+    0.7071067811865476,
+    0.7071067811865476,
+    0
+  ],
+  "status": "two-view reconstruction, cross-sections elliptical; not manufacturer CAD or clinical validation",
+  "profiles": [
+    {
+      "id": "NMHSS0",
+      "size": 0,
+      "file": "stem-NMHSS0.glb",
+      "source": "STANDART STEM 0 SIZER-pdf.pdf",
+      "bodyLengthMm": 126.4,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 37,
+        "0": 39,
+        "4": 42,
+        "8": 45,
+        "12": 48
+      },
+      "apWidthsMm": [
+        11.5,
+        6.5,
+        5
+      ],
+      "lateralWidthsMm": [
+        9,
+        7.5,
+        7
+      ],
+      "apStationFromShoulderMm": [
+        71.06,
+        108.772,
+        121.537
+      ],
+      "lateralStationFromShoulderMm": [
+        71.06,
+        107.032,
+        120.376
+      ],
+      "shoulderYmm": -9.35566,
+      "distalYmm": -135.75566,
+      "meshExtentMm": [
+        54.6324,
+        144.3671,
+        14.1894
+      ],
+      "watertight": true,
+      "triangles": 41728,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS1",
+      "size": 1,
+      "file": "stem-NMHSS1.glb",
+      "source": "STANDART STEM 1 SIZER-pdf.pdf",
+      "bodyLengthMm": 132.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 40,
+        "0": 42,
+        "4": 45,
+        "8": 48,
+        "12": 51
+      },
+      "apWidthsMm": [
+        13.5,
+        8.5,
+        6
+      ],
+      "lateralWidthsMm": [
+        10.5,
+        9,
+        8
+      ],
+      "apStationFromShoulderMm": [
+        71.954,
+        108.221,
+        128.821
+      ],
+      "lateralStationFromShoulderMm": [
+        72.534,
+        108.512,
+        129.402
+      ],
+      "shoulderYmm": -11.37341,
+      "distalYmm": -144.07341,
+      "meshExtentMm": [
+        58.2912,
+        152.6861,
+        14.769
+      ],
+      "watertight": true,
+      "triangles": 41856,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS2",
+      "size": 2,
+      "file": "stem-NMHSS2.glb",
+      "source": "STANDART STEM 2 SIZER-PDF.pdf",
+      "bodyLengthMm": 136.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 41,
+        "0": 43,
+        "4": 46,
+        "8": 49,
+        "12": 52
+      },
+      "apWidthsMm": [
+        15,
+        9,
+        7
+      ],
+      "lateralWidthsMm": [
+        11,
+        9,
+        8
+      ],
+      "apStationFromShoulderMm": [
+        62.95,
+        117.196,
+        133.151
+      ],
+      "lateralStationFromShoulderMm": [
+        63.82,
+        117.196,
+        132.861
+      ],
+      "shoulderYmm": -11.37153,
+      "distalYmm": -148.07153,
+      "meshExtentMm": [
+        59.2295,
+        156.6828,
+        15.0329
+      ],
+      "watertight": true,
+      "triangles": 41728,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS3",
+      "size": 3,
+      "file": "stem-NMHSS3.glb",
+      "source": "STANDART STEM 3 SIZER-PDF.pdf",
+      "bodyLengthMm": 140.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 43,
+        "0": 45,
+        "4": 48,
+        "8": 50,
+        "12": 53
+      },
+      "apWidthsMm": [
+        17,
+        9.5,
+        8.5
+      ],
+      "lateralWidthsMm": [
+        11,
+        9,
+        8.5
+      ],
+      "apStationFromShoulderMm": [
+        58.897,
+        122.436,
+        136.072
+      ],
+      "lateralStationFromShoulderMm": [
+        59.767,
+        121.565,
+        135.492
+      ],
+      "shoulderYmm": -11.37319,
+      "distalYmm": -152.07319,
+      "meshExtentMm": [
+        60.2179,
+        160.6857,
+        15.7909
+      ],
+      "watertight": true,
+      "triangles": 41856,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS4",
+      "size": 4,
+      "file": "stem-NMHSS4.glb",
+      "source": "STANDART STEM 4 SIZER-PDF.pdf",
+      "bodyLengthMm": 144.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 43,
+        "0": 45,
+        "4": 48,
+        "8": 51,
+        "12": 54
+      },
+      "apWidthsMm": [
+        15,
+        11.5,
+        8.5
+      ],
+      "lateralWidthsMm": [
+        10,
+        9.5,
+        8.5
+      ],
+      "apStationFromShoulderMm": [
+        88.477,
+        115.455,
+        138.662
+      ],
+      "lateralStationFromShoulderMm": [
+        90.217,
+        116.905,
+        139.532
+      ],
+      "shoulderYmm": -11.37143,
+      "distalYmm": -156.07143,
+      "meshExtentMm": [
+        61.678,
+        164.6826,
+        16.1909
+      ],
+      "watertight": true,
+      "triangles": 41856,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS5",
+      "size": 5,
+      "file": "stem-NMHSS5.glb",
+      "source": "STANDART STEM 5 SIZER-PDF.pdf",
+      "bodyLengthMm": 148.5,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 44,
+        "0": 47,
+        "4": 49,
+        "8": 52,
+        "12": 55
+      },
+      "apWidthsMm": [
+        17,
+        11,
+        9
+      ],
+      "lateralWidthsMm": [
+        11,
+        9.5,
+        9
+      ],
+      "apStationFromShoulderMm": [
+        84.7,
+        126.469,
+        143.583
+      ],
+      "lateralStationFromShoulderMm": [
+        85.86,
+        126.76,
+        143.874
+      ],
+      "shoulderYmm": -11.37065,
+      "distalYmm": -159.87065,
+      "meshExtentMm": [
+        62.9558,
+        168.4812,
+        16.8717
+      ],
+      "watertight": true,
+      "triangles": 41856,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS6",
+      "size": 6,
+      "file": "stem-NMHSS6.glb",
+      "source": "STANDART STEM 6 SIZER-pdf.pdf",
+      "bodyLengthMm": 152.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 43,
+        "0": 45,
+        "4": 48,
+        "8": 51,
+        "12": 54
+      },
+      "apWidthsMm": [
+        19,
+        13.5,
+        10
+      ],
+      "lateralWidthsMm": [
+        11.5,
+        10,
+        9
+      ],
+      "apStationFromShoulderMm": [
+        74.552,
+        118.645,
+        145.333
+      ],
+      "lateralStationFromShoulderMm": [
+        75.712,
+        118.645,
+        145.043
+      ],
+      "shoulderYmm": -11.37133,
+      "distalYmm": -164.07133,
+      "meshExtentMm": [
+        63.8846,
+        172.6824,
+        17.3549
+      ],
+      "watertight": true,
+      "triangles": 41728,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS7",
+      "size": 7,
+      "file": "stem-NMHSS7.glb",
+      "source": "STANDART STEM 7 SIZER-PDF.pdf",
+      "bodyLengthMm": 156.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 44,
+        "0": 46,
+        "4": 49,
+        "8": 51,
+        "12": 54
+      },
+      "apWidthsMm": [
+        19,
+        14,
+        10.5
+      ],
+      "lateralWidthsMm": [
+        11.5,
+        10,
+        9
+      ],
+      "apStationFromShoulderMm": [
+        83.265,
+        122.722,
+        150.284
+      ],
+      "lateralStationFromShoulderMm": [
+        82.395,
+        122.432,
+        150.284
+      ],
+      "shoulderYmm": -11.37282,
+      "distalYmm": -168.07282,
+      "meshExtentMm": [
+        65.0142,
+        176.685,
+        17.8655
+      ],
+      "watertight": true,
+      "triangles": 41728,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS8",
+      "size": 8,
+      "file": "stem-NMHSS8.glb",
+      "source": "STANDART STEM 8 SIZER-pdf.pdf",
+      "bodyLengthMm": 160.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 44,
+        "0": 46,
+        "4": 49,
+        "8": 52,
+        "12": 55
+      },
+      "apWidthsMm": [
+        20,
+        15.5,
+        11.5
+      ],
+      "lateralWidthsMm": [
+        11.5,
+        10,
+        9.5
+      ],
+      "apStationFromShoulderMm": [
+        85.284,
+        120.094,
+        155.194
+      ],
+      "lateralStationFromShoulderMm": [
+        80.643,
+        120.094,
+        155.194
+      ],
+      "shoulderYmm": -11.37124,
+      "distalYmm": -172.07124,
+      "meshExtentMm": [
+        66.1546,
+        180.6823,
+        18.3879
+      ],
+      "watertight": true,
+      "triangles": 41600,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS9",
+      "size": 9,
+      "file": "stem-NMHSS9.glb",
+      "source": "STANDART STEM 09 SIZER-pdf.pdf",
+      "bodyLengthMm": 164.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 45,
+        "0": 47,
+        "4": 50,
+        "8": 53,
+        "12": 56
+      },
+      "apWidthsMm": [
+        21.5,
+        15,
+        12
+      ],
+      "lateralWidthsMm": [
+        12,
+        11,
+        10
+      ],
+      "apStationFromShoulderMm": [
+        84.715,
+        133.165,
+        157.825
+      ],
+      "lateralStationFromShoulderMm": [
+        84.715,
+        133.165,
+        157.825
+      ],
+      "shoulderYmm": -11.37267,
+      "distalYmm": -176.07267,
+      "meshExtentMm": [
+        67.4213,
+        184.6848,
+        18.9256
+      ],
+      "watertight": true,
+      "triangles": 41472,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    },
+    {
+      "id": "NMHSS10",
+      "size": 10,
+      "file": "stem-NMHSS10.glb",
+      "source": "STANDART STEM 10 SIZER-pdf.pdf",
+      "bodyLengthMm": 168.7,
+      "neckAngleDeg": 135,
+      "headDiametersMm": [
+        28,
+        32,
+        36
+      ],
+      "headOffsetsMm": {
+        "-3": 45,
+        "0": 47,
+        "4": 50,
+        "8": 53,
+        "12": 56
+      },
+      "apWidthsMm": [
+        22.5,
+        16,
+        12.5
+      ],
+      "lateralWidthsMm": [
+        12,
+        11,
+        10
+      ],
+      "apStationFromShoulderMm": [
+        81.803,
+        134.307,
+        162.155
+      ],
+      "lateralStationFromShoulderMm": [
+        82.673,
+        134.017,
+        161.575
+      ],
+      "shoulderYmm": -11.37117,
+      "distalYmm": -180.07117,
+      "meshExtentMm": [
+        68.204,
+        188.6821,
+        19.2859
+      ],
+      "watertight": true,
+      "triangles": 41856,
+      "surfaceRevision": "visual channels and Ti+HA coating; exact dimensions of grooves/coating not verified"
+    }
+  ],
+  "surfaceRevision": "V5 cosmetic detail: body Ti plasma+HA, smooth neck, illustrative proximal transverse/distal longitudinal channels; original extents preserved; no clinical validation."
+}

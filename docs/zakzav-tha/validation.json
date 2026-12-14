@@ -1,0 +1,68 @@
+[
+  {
+    "id": "NMHSS0",
+    "body_length_error_mm": 1.85028076771232e-06,
+    "max_width_error_mm": 2.682209014892578e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS1",
+    "body_length_error_mm": 1.8223190352273377e-06,
+    "max_width_error_mm": 2.3245811462402344e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS2",
+    "body_length_error_mm": 2.5189208940901153e-06,
+    "max_width_error_mm": 7.152557373046875e-07,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS3",
+    "body_length_error_mm": 3.837966744413279e-07,
+    "max_width_error_mm": 3.0994415283203125e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS4",
+    "body_length_error_mm": 5.51574706264546e-06,
+    "max_width_error_mm": 2.771615982055664e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS5",
+    "body_length_error_mm": 4.344558703905932e-06,
+    "max_width_error_mm": 9.238719940185547e-07,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS6",
+    "body_length_error_mm": 6.388587962646852e-06,
+    "max_width_error_mm": 1.6391277313232422e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS7",
+    "body_length_error_mm": 2.9022214675933355e-07,
+    "max_width_error_mm": 2.652406692504883e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS8",
+    "body_length_error_mm": 8.292922984765028e-06,
+    "max_width_error_mm": 3.2782554626464844e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS9",
+    "body_length_error_mm": 2.0094680905913265e-06,
+    "max_width_error_mm": 1.9669532775878906e-06,
+    "watertight": true
+  },
+  {
+    "id": "NMHSS10",
+    "body_length_error_mm": 5.098419194382586e-06,
+    "max_width_error_mm": 2.6226043701171875e-06,
+    "watertight": true
+  }
+]

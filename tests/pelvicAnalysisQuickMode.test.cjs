@@ -274,3 +274,15 @@ test("continuation prompts only for missing detailed landmarks after partial edi
   ]), (item) => item.key), detailed.filter((_, index) => index !== 0 && index !== 4));
   assert.equal(getPendingPelvicContinuation([...quick, ...detailed.map((key) => ({ key }))]).length, 0);
 });
+
+test("CEA skips a sourcil placed exactly at the head center and retains an uncertain opposite CEA", () => {
+  const points = {
+    tdRight: { x: 0, y: 30 }, tdLeft: { x: 100, y: 30 },
+    hcRight: { x: 25, y: 25 }, alRight: { x: 25, y: 25 },
+    hcLeft: { x: 75, y: 25 }, alLeft: { x: 85, y: 5, confidence: "samar" },
+  };
+  const ordered = Array.from(PELVIC_ANALYSIS_LANDMARKS, ({ key }) => points[key] || null);
+  const result = buildPelvicAnalysisMeasurements(ordered, "cea-regression");
+  assert.equal(result.angles.some(({ metric }) => metric === "CEA R"), false);
+  assert.equal(result.angles.find(({ metric }) => metric === "CEA L")?.estimated, true);
+});

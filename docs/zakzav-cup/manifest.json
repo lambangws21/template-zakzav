@@ -1,0 +1,226 @@
+{
+  "units": "meter",
+  "openingAxis": "+Y",
+  "origin": "rim center",
+  "lipDirection": "+X",
+  "source": "Normmed acetabular cup sizer PDF p1",
+  "status": "illustrative only; not OEM CAD, no validated implant compatibility",
+  "sizes": [
+    {
+      "diameterMm": 46,
+      "depthMm": 24.5,
+      "headSizeMm": 28,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-46.glb",
+        "porous": "/models/zakzav-cup/cup-porous-46.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-46-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-46-10deg.glb",
+          "maxLipRiseMm": 2.448
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-46-15deg.glb",
+          "maxLipRiseMm": 3.649
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-46-20deg.glb",
+          "maxLipRiseMm": 4.822
+        }
+      }
+    },
+    {
+      "diameterMm": 48,
+      "depthMm": 25.5,
+      "headSizeMm": 28,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-48.glb",
+        "porous": "/models/zakzav-cup/cup-porous-48.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-48-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-48-10deg.glb",
+          "maxLipRiseMm": 2.448
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-48-15deg.glb",
+          "maxLipRiseMm": 3.649
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-48-20deg.glb",
+          "maxLipRiseMm": 4.822
+        }
+      }
+    },
+    {
+      "diameterMm": 50,
+      "depthMm": 26.5,
+      "headSizeMm": 32,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-50.glb",
+        "porous": "/models/zakzav-cup/cup-porous-50.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-50-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-50-10deg.glb",
+          "maxLipRiseMm": 2.796
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-50-15deg.glb",
+          "maxLipRiseMm": 4.167
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-50-20deg.glb",
+          "maxLipRiseMm": 5.507
+        }
+      }
+    },
+    {
+      "diameterMm": 52,
+      "depthMm": 27.5,
+      "headSizeMm": 32,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-52.glb",
+        "porous": "/models/zakzav-cup/cup-porous-52.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-52-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-52-10deg.glb",
+          "maxLipRiseMm": 2.796
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-52-15deg.glb",
+          "maxLipRiseMm": 4.167
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-52-20deg.glb",
+          "maxLipRiseMm": 5.507
+        }
+      }
+    },
+    {
+      "diameterMm": 54,
+      "depthMm": 28.5,
+      "headSizeMm": 36,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-54.glb",
+        "porous": "/models/zakzav-cup/cup-porous-54.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-54-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-54-10deg.glb",
+          "maxLipRiseMm": 3.143
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-54-15deg.glb",
+          "maxLipRiseMm": 4.685
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-54-20deg.glb",
+          "maxLipRiseMm": 6.191
+        }
+      }
+    },
+    {
+      "diameterMm": 56,
+      "depthMm": 29.5,
+      "headSizeMm": 36,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-56.glb",
+        "porous": "/models/zakzav-cup/cup-porous-56.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-56-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-56-10deg.glb",
+          "maxLipRiseMm": 3.143
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-56-15deg.glb",
+          "maxLipRiseMm": 4.685
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-56-20deg.glb",
+          "maxLipRiseMm": 6.191
+        }
+      }
+    },
+    {
+      "diameterMm": 58,
+      "depthMm": 30.5,
+      "headSizeMm": 36,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-58.glb",
+        "porous": "/models/zakzav-cup/cup-porous-58.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-58-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-58-10deg.glb",
+          "maxLipRiseMm": 3.143
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-58-15deg.glb",
+          "maxLipRiseMm": 4.685
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-58-20deg.glb",
+          "maxLipRiseMm": 6.191
+        }
+      }
+    },
+    {
+      "diameterMm": 60,
+      "depthMm": 31.5,
+      "headSizeMm": 36,
+      "shells": {
+        "ha": "/models/zakzav-cup/cup-ha-60.glb",
+        "porous": "/models/zakzav-cup/cup-porous-60.glb"
+      },
+      "liners": {
+        "0": {
+          "file": "/models/zakzav-cup/liner-60-0deg.glb",
+          "maxLipRiseMm": 0.0
+        },
+        "10": {
+          "file": "/models/zakzav-cup/liner-60-10deg.glb",
+          "maxLipRiseMm": 3.143
+        },
+        "15": {
+          "file": "/models/zakzav-cup/liner-60-15deg.glb",
+          "maxLipRiseMm": 4.685
+        },
+        "20": {
+          "file": "/models/zakzav-cup/liner-60-20deg.glb",
+          "maxLipRiseMm": 6.191
+        }
+      }
+    }
+  ]
+}
