@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Copy, FlipHorizontal2, Settings2 } from "lucide-react";
+import { cupApReference } from "@/lib/leftCupPreset";
+import CupScrewFields from "@/components/zakzav-cup/CupScrewFields";
 import styles from "./PlanningWorkspace.module.css";
 
 const angles = [
@@ -12,7 +14,7 @@ const angles = [
 const diameters = [46, 48, 50, 52, 54, 56, 58, 60, 62];
 const liners = [0, 10, 15, 20];
 
-export default function PlanningCupControls({ layer, busy, calibrated, onApply, onAppearanceChange, onFlip, onDuplicate, onOpenSettings }) {
+export default function PlanningCupControls({ layer, busy, calibrated, mmPerPixel, onApply, onAppearanceChange, onFlip, onDuplicate, onOpenSettings }) {
   const [changes, setChanges] = useState(null);
   const [error, setError] = useState("");
   const draft = { ...layer.cupConfig, ...changes };
@@ -20,13 +22,22 @@ export default function PlanningCupControls({ layer, busy, calibrated, onApply, 
     String(draft[key]).trim() !== "" && Number.isFinite(Number(draft[key])) &&
     Number(draft[key]) >= min && Number(draft[key]) <= max
   ));
-  const pending = Boolean(changes && Object.entries(changes).some(([key, value]) => Number(value) !== layer.cupConfig[key]));
+  const pending = Boolean(changes && Object.entries(changes).some(([key, value]) =>
+    key === "screwLengthsMm"
+      ? value.some((length, index) => length !== (layer.cupConfig.screwLengthsMm?.[index] ?? 0))
+      : key === "screwPosition"
+        ? value !== (layer.cupConfig.screwPosition ?? "original")
+        : Number(value) !== layer.cupConfig[key]));
 
   const rendering = busy || (pending && valid && calibrated && !error);
 
-  function setValue(key, value) {
+  function patchValues(patch) {
     setError("");
-    setChanges((current) => ({ ...current, [key]: value }));
+    setChanges((current) => ({ ...current, ...patch }));
+  }
+
+  function setValue(key, value) {
+    patchValues({ [key]: value });
   }
 
   useEffect(() => {
@@ -72,6 +83,9 @@ export default function PlanningCupControls({ layer, busy, calibrated, onApply, 
             );
           })}
         </div>
+        <button type="button" className={styles.button} onClick={() => patchValues(cupApReference)}>
+          Referensi AP 40° / 15°
+        </button>
         <div className={styles.cupSizeFields}>
           <label>
             Diameter (mm)
@@ -86,6 +100,11 @@ export default function PlanningCupControls({ layer, busy, calibrated, onApply, 
             </select>
           </label>}
         </div>
+        <CupScrewFields className={styles.cupSizeFields} values={draft.screwLengthsMm} position={draft.screwPosition}
+          onPositionChange={(value) => setValue("screwPosition", value)}
+          onChange={(values) => setValue("screwLengthsMm", values)} />
+        {calibrated && mmPerPixel > 0 && draft.screwLengthsMm?.some(Boolean) &&
+          <small>Skala screw mengikuti X-ray · {mmPerPixel.toFixed(3)} mm/px</small>}
         <div className={styles.cupAppearanceFields} role="group" aria-label="Tampilan layer Cup">
           <div className={styles.cupAngleRow}>
             <span aria-hidden="true">Kontras</span>

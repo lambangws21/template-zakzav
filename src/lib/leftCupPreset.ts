@@ -1,4 +1,8 @@
 import type { CupConfig } from "./cupProjection";
+import { screwLengths } from "../../public/tha-demo/projection.js";
+
+// Historical radiographic reference: Lewinnek et al. (1978), PMID 641088.
+export const cupApReference = { inclination: 40, anteversion: 15 };
 
 export const leftCupPreset: CupConfig = {
   id: "zakzav-cup-v2-left-ha-50",
@@ -7,10 +11,11 @@ export const leftCupPreset: CupConfig = {
   size: 50,
   coating: "ha",
   liner: 20,
-  inclination: 63,
-  anteversion: 15,
+  ...cupApReference,
   lipRotation: 141,
   opacity: 1,
+  screwLengthsMm: [0, 0, 0],
+  screwPosition: "original",
   position: { x: 0, y: 0 },
   showLiner: true,
   explodedMm: 0,
@@ -37,6 +42,11 @@ export function normalizeLeftCupConfig(input?: Partial<CupConfig>): CupConfig {
     anteversion: clamp(values.anteversion, leftCupPreset.anteversion, -45, 60),
     lipRotation: clamp(values.lipRotation, leftCupPreset.lipRotation, 0, 360),
     opacity: clamp(values.opacity, leftCupPreset.opacity, 0.1, 1),
+    screwPosition: values.screwPosition === "superior" ? "superior" : "original",
+    screwLengthsMm: [0, 1, 2].map((index) => {
+      const length = Array.isArray(values.screwLengthsMm) ? values.screwLengthsMm[index] : 0;
+      return screwLengths.includes(length) ? length : 0;
+    }),
     showLiner: values.showLiner !== false,
     explodedMm: clamp(values.explodedMm, 0, 0, 35),
   };
@@ -45,14 +55,31 @@ export function normalizeLeftCupConfig(input?: Partial<CupConfig>): CupConfig {
 export function getLeftCupImplant(config = leftCupPreset) {
   const coating = config.coating === "ha" ? "HA" : "Porous Ti";
   const liner = config.showLiner ? ` · liner ${config.liner}°` : "";
+  const screws = config.screwLengthsMm?.filter(Boolean) ?? [];
+  const screwLabel = screws.length ? ` · screw ${screws.join("/")} mm` : "";
   return {
     ...leftCupPresetItem,
-    label: `Cup 3D kiri · Ø${config.size} mm · ${coating}${liner}`,
+    label: `Cup 3D kiri · Ø${config.size} mm · ${coating}${liner}${screwLabel}`,
     size: config.size,
   };
 }
 
 export async function renderLeftCupPreset(config = leftCupPreset, linerOnly = false) {
+  if (!linerOnly && config.screwLengthsMm?.some(Boolean)) {
+    const { loadModel, paths, renderCup, loadCupScrews } = await import("../../public/tha-demo/projection.js");
+    const [shellPath, linerPath] = paths({ ...config, size: Math.min(config.size, 60) }, "/models/zakzav-cup");
+    const [shell, liner, screws] = await Promise.all([
+      loadModel(shellPath),
+      loadModel(linerPath),
+      loadCupScrews(config),
+    ]);
+    const footprintMm = Math.max(80 + 2 * config.explodedMm,
+      config.size + 2 * (Math.max(...config.screwLengthsMm) + 4));
+    const edge = footprintMm * 4;
+    const canvas = document.createElement("canvas");
+    renderCup(canvas, [shell, liner], config, { x: edge / 2, y: edge / 2 }, 4, edge, edge, null, screws);
+    return { imageSrc: canvas.toDataURL("image/png"), footprintMm };
+  }
   const { loadModel, paths, renderCup } = await import(
     "./cupProjection"
   );

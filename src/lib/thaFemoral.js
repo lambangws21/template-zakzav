@@ -85,14 +85,15 @@ export function getThaAssemblySettings(liner, layers) {
 }
 
 export async function renderSeatedThaAssembly(cup, settings) {
-  const { loadModel, renderCup, paths } = await import("../../public/tha-demo/projection.js");
+  const { loadModel, renderCup, paths, loadCupScrews } = await import("../../public/tha-demo/projection.js");
   const projection = { ...cup, liner: settings.liner, lipRotation: settings.lipRotation, showLiner: true, opacity: 1, explodedMm: 0 };
   const cupPaths = paths({ ...projection, size: Math.min(projection.size, 60) }, "/models/zakzav-cup");
   const femoralBase = "/models/zakzav-femoral";
-  const [shell, liner, stem, head] = await Promise.all([
+  const [shell, liner, stem, head, screws] = await Promise.all([
     ...cupPaths.map(loadModel),
     loadModel(`${femoralBase}/stem-NMHSS${settings.stemSize}.glb`),
     loadModel(`${femoralBase}/head-${settings.headSize}-${settings.material}.glb`),
+    loadCupScrews(projection),
   ]);
   const canvas = document.createElement("canvas");
   const center = { x: 410, y: 330 };
@@ -100,7 +101,7 @@ export async function renderSeatedThaAssembly(cup, settings) {
   renderCup(canvas, [shell, liner], projection, center, pixelsPerMm, 820, 820, {
     stem, head, angle: settings.angle, version: settings.version, neckMm: settings.neckMm,
     offset: [0, 0, 0], seated: true, scale: 1, showCup: true, showStem: true, showHead: true,
-  });
+  }, screws);
   return cropProjection(canvas, center, pixelsPerMm);
 }
 

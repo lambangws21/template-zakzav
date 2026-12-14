@@ -4,7 +4,7 @@ export type CupSize = (typeof sizes)[number];
 export type Lip = 0 | 10 | 15 | 20;
 export type CupConfig = {
  id:string; mode:'2D'|'Hybrid'|'3D'; size:CupSize; coating:'ha'|'porous'; liner:Lip;
- inclination:number; anteversion:number; lipRotation:number; opacity:number;
+ inclination:number; anteversion:number; lipRotation:number; opacity:number; screwLengthsMm?:number[]; screwPosition?:"original"|"superior";
  position:{x:number;y:number}; side:'right'|'left'; showLiner:boolean; explodedMm:number;
 };
 export const lips = [0,10,15,20] as const;

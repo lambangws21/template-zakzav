@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import PlanningCupControls from "./PlanningCupControls";
 import PlanningThaOrientation from "./PlanningThaOrientation";
+import PlanningThaRom from "./PlanningThaRom";
 import PlanningStemOrientation from "./PlanningStemOrientation";
 import { leftCupPreset } from "@/lib/leftCupPreset";
 import { getCatalogComponentSizes } from "@/lib/preOpSizing.mjs";
@@ -1473,6 +1474,7 @@ export default function PlanningWorkspace({
   const selectedImplant = choices.find((item) => item.id === selectedImplantId);
   const selectedLayer =
     layers.find((item) => item.id === selectedLayerId) || null;
+  const selectedThaHead = selectedLayer?.implantLibraryItem?.id?.startsWith("tha-v5-head-");
   const selectedThaStem = selectedLayer?.implantLibraryItem?.id?.startsWith("tha-v5-stem-");
   const thaGroups = actions.thaGroups || [];
   const activeThaGroup = selectedLayer
@@ -1529,7 +1531,7 @@ export default function PlanningWorkspace({
       if (hasSelection) {
         setFocus(false);
         setExpanded(false);
-        setSheet((current) => selectedLayer?.cupConfig && current === "log" ? current : "selection");
+        setSheet((current) => current === "log" && (selectedLayer?.cupConfig || activeThaGroup) ? current : "selection");
         if (selectedLayer?.cupConfig || activeThaGroup) setLogTab("implants");
       } else {
         setSheet((current) => current === "selection" ? null : current);
@@ -1956,7 +1958,7 @@ export default function PlanningWorkspace({
     }
   };
 
-  const implantList = (
+  const renderImplantList = (groupTha = false) => (
     <div className={styles.layerList}>
       {layers.length === 0 ? (
         <p className={styles.empty}>Belum ada implant atau potongan.</p>
@@ -1967,9 +1969,19 @@ export default function PlanningWorkspace({
         ].map(([kind, label]) => {
           const items = layers.filter((layer) => (layer.kind === "crop" ? "crop" : "implant") === kind);
           if (!items.length) return null;
-          return <section key={kind} className={styles.layerGroup} aria-label={label}>
-            <h3>{label}<span>{items.length}</span></h3>
-            {items.map((layer) => (
+
+          const groupsByLayer = new Map();
+          if (groupTha && kind === "implant") {
+            for (const group of thaGroups) {
+              const members = items.filter((layer) => group.memberIds.includes(layer.id) &&
+                /^tha-v5-(liner|head-|stem-)/.test(layer.implantLibraryItem?.id || ""));
+              if (members.length > 1) {
+                for (const member of members) groupsByLayer.set(member.id, { group, members });
+              }
+            }
+          }
+
+          const renderLayer = (layer) => (
           <div key={layer.id} className={styles.layerRow} data-selected={layer.id === selectedLayerId}>
             <button
               type="button"
@@ -1980,7 +1992,8 @@ export default function PlanningWorkspace({
                 if (isCompactLayout) {
                   onSelectLayer(layer.id);
                   setExpanded(false);
-                  setSheet((current) => layer.cupConfig && current === "log" ? current : "selection");
+                  const hasThaControls = layer.cupConfig || thaGroups.some((group) => group.memberIds.includes(layer.id));
+                  setSheet((current) => current === "log" && hasThaControls ? current : "selection");
                 } else {
                   activate(() => onSelectLayer(layer.id));
                 }
@@ -2003,7 +2016,7 @@ export default function PlanningWorkspace({
               aria-label={`${layer.locked ? "Unlock scale" : "Lock scale"} ${layer.name}`}
               onClick={() => onUpdateLayer(layer.id, { locked: !layer.locked })}
             />
-            {kind === "implant" && (
+            {kind === "implant" && !groupsByLayer.has(layer.id) && (
               <Action
                 icon={Replace}
                 title={`Ganti layer ${layer.name}`}
@@ -2027,12 +2040,32 @@ export default function PlanningWorkspace({
               <Action icon={ChevronsDown} title="Paling belakang" aria-label={`${layer.name}: paling belakang`} onClick={() => onMoveLayer?.(layer.id, "back")} />
             </div>}
           </div>
-            ))}
+          );
+
+          return <section key={kind} className={styles.layerGroup} aria-label={label}>
+            <h3>{label}<span>{items.length}</span></h3>
+            {items.map((layer) => {
+              const entry = groupsByLayer.get(layer.id);
+              if (!entry) return renderLayer(layer);
+              if (layer.id !== entry.members[0].id) return null;
+              const { group, members } = entry;
+              return (
+                <details className={styles.thaLayerGroup} key={`tha-layers-${group.id}`}>
+                  <summary>
+                    <span>Grup THA 3D</span>
+                    <small>NMHSS {group.settings.stemSize} · Head Ø{group.settings.headSize} mm</small>
+                  </summary>
+                  {members.map(renderLayer)}
+                </details>
+              );
+            })}
           </section>;
         })
       )}
     </div>
   );
+
+  const implantList = renderImplantList();
 
   const tkaModeSelector = procedure === "tka" && (
     <div className={styles.tkaImageMode} role="group" aria-label="Jenis foto TKA">
@@ -2753,6 +2786,7 @@ export default function PlanningWorkspace({
       layer={selectedLayer}
       busy={actions.cupPresetBusy}
       calibrated={calibrated}
+      mmPerPixel={mmPerPixel}
       onApply={actions.addLeftCupPreset}
       onAppearanceChange={(patch) => onUpdateLayer(selectedLayer.id, patch)}
       onFlip={() => onUpdateLayer(selectedLayer.id, { flipX: !selectedLayer.flipX })}
@@ -2761,18 +2795,20 @@ export default function PlanningWorkspace({
     />
   );
 
-  const thaOrientation = activeThaGroup && procedure === "hip" && (
-    selectedThaStem ? (
+  const showThaRom = activeThaGroup && procedure === "hip";
+  const thaOrientation = showThaRom && !selectedLayer?.cupConfig && (
+    selectedThaStem || selectedThaHead ? (
       <PlanningStemOrientation
-        key={activeThaGroup.id}
+        key={`tha-stem-${activeThaGroup.id}`}
         group={activeThaGroup}
         calibrated={calibrated}
-        onApply={actions.updateThaOrientation}
-        onPreview={actions.previewThaStem}
+        mmPerPixel={mmPerPixel}
+        onChange={actions.queueStemOrientation}
+        onRetry={actions.queueStemOrientation}
       />
     ) : (
       <PlanningThaOrientation
-        key={JSON.stringify([activeThaGroup.id, activeThaGroup.settings])}
+        key={`tha-orientation-${JSON.stringify([activeThaGroup.id, activeThaGroup.settings])}`}
         group={activeThaGroup}
         calibrated={calibrated}
         onApply={actions.updateThaOrientation}
@@ -2959,10 +2995,11 @@ export default function PlanningWorkspace({
               <h2>Selected Implants & Fragments</h2>
               {activeCupControls}
               {thaOrientation}
-              {selectedLayer?.cupConfig && procedure === "hip" && (
+              {showThaRom && <PlanningThaRom key={`tha-rom-${activeThaGroup.id}`} group={activeThaGroup} />}
+              {selectedLayer?.cupConfig && procedure === "hip" && !activeThaGroup && (
                 <Action icon={Plus} onClick={() => setThaSettingsOpen(true)}>Liner + Head + Stem 3D</Action>
               )}
-              {implantList}
+              {renderImplantList(true)}
               <div className={styles.buttonGrid}>
                 <Action
                   icon={Plus}
@@ -3590,6 +3627,7 @@ export default function PlanningWorkspace({
       </div>
       {activeCupControls}
       {thaOrientation}
+      {showThaRom && <PlanningThaRom key={`tha-rom-${activeThaGroup.id}`} group={activeThaGroup} />}
       <strong className={styles.selectionSectionTitle}>Urutan layer</strong>
       <div className={styles.layerStackActions} aria-label="Urutan layer aktif">
         <Action icon={ChevronsUp} title="Paling depan" aria-label="Layer aktif: paling depan" onClick={() => onMoveLayer?.(selectedLayer.id, "front")} />

@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
+import { cupApReference } from "@/lib/leftCupPreset";
 import type { CupConfig } from "@/lib/cupProjection";
+import CupScrewFields from "./CupScrewFields";
 import { CupInspector } from "./CupPlanner";
 
 type Props = {
@@ -47,7 +49,16 @@ export default function WorkspaceCupSettings({
         </header>
         <div className="zc-settings-body" inert={busy || undefined}>
           <CupInspector config={config} onChange={onChange} lockSide shellOnly={shellOnly} />
-          <p className="zc-warning">Pengaturan sudut digunakan untuk simulasi visual.</p>
+          <div className="zc-section">
+            <button type="button" onClick={() => onChange({ ...config, ...cupApReference })}>
+              Referensi AP 40° / 15°
+            </button>
+            <p>Gunakan pusat rotasi panggul sebagai acuan penempatan manual pada X-ray.</p>
+          </div>
+          <CupScrewFields className="zc-screw-fields" values={config.screwLengthsMm} position={config.screwPosition}
+            onPositionChange={(screwPosition) => onChange({ ...config, screwPosition })}
+            onChange={(screwLengthsMm) => onChange({ ...config, screwLengthsMm })} />
+          <p className="zc-warning">Sudut dan posisi bone screw digunakan untuk simulasi visual.</p>
         </div>
         <footer className="zc-settings-footer">
           {error && <span role="alert">{error}</span>}

@@ -50,11 +50,62 @@ export function fitImage(w, h, iw, ih) { const ratio = Math.min(w / iw, h / ih);
 // on the local opening axis. Lip rotation is around this same axis.
 const linerSocketCenterMm = 0.65;
 const cupMeshScale = (size) => size === 62 ? 62 / 60 : 1;
+export const screwLengths = [20, 25, 30, 35, 40];
+let screwManifest;
+
+export async function loadCupScrews(cup) {
+    const lengths = (cup.screwLengthsMm ?? []).slice(0, 3);
+    if (!lengths.some((length) => screwLengths.includes(length))) return [];
+    screwManifest ??= fetch("/models/screws/manifest.json")
+        .then((response) => {
+            if (!response.ok) throw new Error("Gagal memuat posisi lubang screw Cup");
+            return response.json();
+        })
+        .catch((error) => { screwManifest = undefined; throw error; });
+    const { holes } = await screwManifest;
+    const seats = holes[`cup-${cup.coating}-${Math.min(cup.size, 60)}`];
+    if (!seats) throw new Error("Posisi lubang screw Cup tidak tersedia");
+    return Promise.all(lengths.flatMap((length, index) => {
+        if (!screwLengths.includes(length)) return [];
+        const { seatMm, axis } = seats[index];
+        return [loadModel(`/models/screws/bone-screw-${length}.glb`).then((model) =>
+            ({ model, seatMm, axis, length }))];
+    }));
+}
+
+const rx = (t) => [1, 0, 0, 0, Math.cos(t), Math.sin(t), 0, -Math.sin(t), Math.cos(t)];
+export const transformPoint = (matrix, point) => [0, 1, 2].map((i) =>
+    matrix[i] * point[0] + matrix[i + 3] * point[1] + matrix[i + 6] * point[2]);
 const rz = (t) => [Math.cos(t), Math.sin(t), 0, -Math.sin(t), Math.cos(t), 0, 0, 0, 1];
+
+function cupShellOrientation(cup, rotation, screws) {
+    if (cup.screwPosition !== "superior" || !screws.length) return rotation;
+    let best = rotation;
+    let bestAbove = -1;
+    let bestLowest = -Infinity;
+    for (let degrees = 0; degrees < 360; degrees++) {
+        const candidate = mul(rotation, ry(rad(degrees)));
+        const heights = screws.map(({ seatMm: [x, y, z] }) =>
+            candidate[1] * x + candidate[4] * y + candidate[7] * z);
+        const above = heights.filter((height) => height >= 0).length;
+        const lowest = Math.min(...heights);
+        if (above > bestAbove || (above === bestAbove && lowest > bestLowest)) {
+            best = candidate;
+            bestAbove = above;
+            bestLowest = lowest;
+        }
+    }
+    return best;
+}
 
 export function getFemoralPose(cup, femoral) {
     const side = cup.side === 'right' ? 1 : -1;
-    const rotation = mul(mul([side, 0, 0, 0, 1, 0, 0, 0, 1], rz(rad(femoral.angle))), ry(rad(femoral.version)));
+    let rotation = mul(mul([side, 0, 0, 0, 1, 0, 0, 0, 1], rz(rad(femoral.angle))), ry(rad(femoral.version)));
+    if (femoral.motion) {
+        const { flexion, abduction, rotation: axial } = femoral.motion;
+        const movement = mul(rx(rad(-flexion)), mul(rz(rad(-side * abduction)), ry(rad(side * axial))));
+        rotation = mul(movement, rotation);
+    }
     const neck = [0, 1, 2].map((index) =>
         (rotation[index] + rotation[index + 3]) * femoral.neckMm / Math.SQRT2);
     let stemCenter = [femoral.offset[0], femoral.offset[1], femoral.offset[2] ?? 0];
@@ -70,12 +121,14 @@ export function getFemoralPose(cup, femoral) {
     return { rotation, stemCenter, headCenter };
 }
 
-export function renderCup(canvas, models, c, center, pxPerMm, w, h, femoral) {
+export function renderCup(canvas, models, c, center, pxPerMm, w, h, femoral = null, screws = []) {
     const ctx = canvas.getContext('2d');
     if (!ctx || w < 1 || h < 1)
         return;
     // Crop rendering to a square around cup, not the full viewport. Composite one alpha layer after depth testing.
-    const extent = (femoral ? Math.max(c.size + Math.abs(c.explodedMm) + 8, 240 * femoral.scale + Math.hypot(...femoral.offset)) : c.size + Math.abs(c.explodedMm) + 8) * pxPerMm;
+    const screwExtent = Math.max(0, ...screws.map(({ seatMm, length }) =>
+        Math.hypot(...seatMm) * cupMeshScale(c.size) + length + 4));
+    const extent = Math.max(screwExtent, (femoral ? Math.max(c.size + Math.abs(c.explodedMm) + 8, 240 * femoral.scale + Math.hypot(...femoral.offset)) : c.size + Math.abs(c.explodedMm) + 8)) * pxPerMm;
     const left = Math.max(0, Math.floor(center.x - extent)), top = Math.max(0, Math.floor(center.y - extent)), right = Math.min(w, Math.ceil(center.x + extent)), bottom = Math.min(h, Math.ceil(center.y + extent));
     const d = Math.min(1, 1100 / w, 850 / h);
     const W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d));
@@ -132,7 +185,17 @@ export function renderCup(canvas, models, c, center, pxPerMm, w, h, femoral) {
         }
     }
     if (!femoral || femoral.showCup) {
-        draw(models[0], m, [0, 0, 0], cupMeshScale(c.size));
+        const shell = cupShellOrientation(c, m, screws);
+        draw(models[0], shell, [0, 0, 0], cupMeshScale(c.size));
+        for (const { model, axis, seatMm } of screws) {
+            // The screw GLB advances along local +Y from its under-head origin.
+            const tangent = cross(axis, [0, 0, 1]);
+            const lateral = tangent.map((value) => value / Math.hypot(...tangent));
+            const rotation = mul(shell, [...lateral, ...axis, ...cross(lateral, axis)]);
+            const offset = [0, 1, 2].map((index) =>
+                (shell[index] * seatMm[0] + shell[index + 3] * seatMm[1] + shell[index + 6] * seatMm[2]) * cupMeshScale(c.size));
+            draw(model, rotation, offset);
+        }
         if (c.showLiner)
             draw(models[1], mul(m, ry(rad(localLipRotation(c)))), [m[3] * c.explodedMm, m[4] * c.explodedMm, m[5] * c.explodedMm], cupMeshScale(c.size));
     }

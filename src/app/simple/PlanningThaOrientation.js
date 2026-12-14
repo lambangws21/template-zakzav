@@ -23,7 +23,8 @@ export default function PlanningThaOrientation({ group, calibrated, onApply }) {
     setBusy(true);
     setError("");
     try {
-      if (!await onApply(group.id, draft)) setError("Orientasi belum diterapkan. Coba lagi.");
+      const changes = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== group.settings[key]));
+      if (!await onApply(group.id, changes)) setError("Orientasi belum diterapkan. Coba lagi.");
     } finally {
       setBusy(false);
     }
