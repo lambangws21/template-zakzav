@@ -229,6 +229,51 @@ function Action({ icon: Icon, children, active, className = "", ...props }) {
   );
 }
 
+function MoveThaModels({ onMove, onDragging }) {
+  const drag = useRef(null);
+
+  useEffect(() => () => {
+    if (drag.current) onDragging(false);
+  }, [onDragging]);
+
+  function finish(event) {
+    if (drag.current?.id !== event.pointerId) return;
+    drag.current = null;
+    onDragging(false);
+  }
+
+  return (
+    <Action icon={Move} className={styles.thaMoveHandle}
+      aria-label="Geser semua implan THA" title="Seret untuk menggeser semua implan THA"
+      onPointerDown={(event) => {
+        if (event.button !== 0 || drag.current) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        onDragging(true);
+      }}
+      onPointerMove={(event) => {
+        const current = drag.current;
+        if (current?.id !== event.pointerId) return;
+        const dx = event.clientX - current.x;
+        const dy = event.clientY - current.y;
+        if (dx || dy) onMove(dx, dy);
+        current.x = event.clientX;
+        current.y = event.clientY;
+      }}
+      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      onKeyDown={(event) => {
+        const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+        if (!direction) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const step = event.shiftKey ? 10 : 1;
+        onMove(direction[0] * step, direction[1] * step);
+      }}>
+      Geser semua
+    </Action>
+  );
+}
+
 function DistalFemurCutReference({ angle, estimated, resectionMm }) {
   const hasAngle = Number.isFinite(angle);
   const displayAngle = angle;
@@ -477,7 +522,7 @@ export default function PlanningWorkspace({
   const [guideVisualOpen, setGuideVisualOpen] = useState(false);
   const [splitGuideTop, setSplitGuideTop] = useState(null);
   const [resectionExpanded, setResectionExpanded] = useState(false);
-  const [expandedPlanPanels, setExpandedPlanPanels] = useState({ hip: true });
+  const [expandedPlanPanels, setExpandedPlanPanels] = useState({});
   const [planPanelPositions, setPlanPanelPositions] = useState({});
   const planPanelDrag = useRef(null);
   const [normmedSizeChoices, setNormmedSizeChoices] = useState({});
@@ -3393,7 +3438,7 @@ export default function PlanningWorkspace({
   const planTitle = `Rencana ${planName}`;
   const planKey = isKneePlan ? "kneePlan" : "hipPlan";
   const planPanelExpanded = Boolean(expandedPlanPanels[procedure]);
-  const planPanelPosition = planPanelPositions[procedure] || { x: isKneePlan ? 0 : 1, y: 0 };
+  const planPanelPosition = planPanelPositions[procedure] || { x: 1, y: 0 };
 
   function movePlanPanel(handle, origin, dx, dy) {
     const panel = handle.closest("aside");
@@ -4001,10 +4046,10 @@ export default function PlanningWorkspace({
             <span>More</span>
           </button>
         </nav>
-        <div className={styles.canvas}>
+        <div className={styles.canvas} data-procedure={procedure} data-landmark-open={Boolean(guideItem)}>
           {procedure === "tka" && (canProceed || !hasImage) && <div className={styles.canvasImageMode}>{tkaModeSelector}</div>}
           {children}
-          {procedure === "hip" && hasImage && (
+          {procedure === "hip" && hasImage && !guideItem && (
             <div className={styles.canvasThaToolbar} aria-label="THA di kanvas">
               <Action
                 icon={thaCup ? Link2 : Plus}
@@ -4017,6 +4062,7 @@ export default function PlanningWorkspace({
               >
                 {thaCup?.cupLinerSeparate ? "Pasang ke Cup" : cupsOnCanvas.length ? "Grup THA di kanvas" : "Tambah Cup 3D"}
               </Action>
+              {thaCup && <MoveThaModels onMove={actions.moveThaModelsByScreen} onDragging={actions.setThaMoveDragging} />}
               {!calibrated ? <small>Kalibrasi X-ray terlebih dahulu</small> : thaCup && (
                 <small>
                   Cup Ø{thaCup.cupConfig.size} mm · {mmPerPixel.toFixed(3)} mm/px
@@ -4044,7 +4090,10 @@ export default function PlanningWorkspace({
               onDismiss={onDismissOverlap}
             />
           )}
-          {!overlapOpen && selectedGroupKeys.length > 1 && (
+          {!guideItem && !overlapOpen && selectedGroupKeys.length > 1 &&
+            !(procedure === "hip" && selectedGroupKeys.every((key) => layers.some((layer) =>
+              key === `layer:${layer.id}` && (layer.cupConfig || layer.implantLibraryItem?.id?.startsWith("tha-v5-") ||
+                thaGroups.some((group) => group.id === layer.id))))) && (
             <Action
               icon={Link2}
               className={styles.canvasGroupButton}
@@ -5503,6 +5552,7 @@ export default function PlanningWorkspace({
       {cupSettings && (
         <WorkspaceCupSettings
           config={cupSettings.config}
+          adding={cupSettings.layerId === null}
           shellOnly={Boolean(layers.find((layer) => layer.id === cupSettings.layerId)?.cupLinerSeparate)}
           busy={actions.cupPresetBusy}
           error={cupSettingsError}

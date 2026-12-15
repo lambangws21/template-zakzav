@@ -170,6 +170,9 @@ import DriveImplantLibraryPanel from "./DriveImplantLibraryPanel";
 import PlanningWorkspace, {
   PlanningCorrectionControls,
 } from "@/app/simple/PlanningWorkspace";
+import PlanningImplantCanvasRings, {
+  cupOrientationRings, femoralOrientationRings,
+} from "@/app/simple/PlanningImplantCanvasRings";
 import planningStyles from "@/app/simple/PlanningWorkspace.module.css";
 import {
   HALLUX_PLANNING_REFERENCE,
@@ -446,6 +449,12 @@ function WorkspacePanelLoading() {
 const PreOpReportModal = dynamic(() => import("./PreOpReportModal"), { loading: WorkspacePanelLoading });
 const PatientCaseManager = dynamic(() => import("./PatientCaseManager"), { loading: WorkspacePanelLoading });
 const TemplatingAnalytics = dynamic(() => import("./TemplatingAnalytics"), { loading: WorkspacePanelLoading });
+function isThaModelLayer(layer) {
+  return layer?.implantLibraryItemId === leftCupPresetItem.id ||
+    layer?.implantLibraryItemId === "tha-v5-liner" ||
+    Boolean(getThaFemoralItem(layer?.implantLibraryItemId));
+}
+
 const PRACTICE_IMAGE_NAME = "Latihan AP Lutut Kiri";
 
 const IDLE_TUTORIAL_DELAY_MS = 120000;
@@ -4941,6 +4950,35 @@ export default function XrayCalibrationWorkspace({
     return () => { cancelled = true; };
   }, [seatedThaSignature]);
 
+  const [cupCanvasDraft, setCupCanvasDraft] = useState(null);
+  const cupCanvasCommit = useRef(null);
+  const draggedCup = cupCanvasDraft && cutLayers.find((layer) => layer.id === cupCanvasDraft.id && !layer.hidden);
+  const draggedAssembly = draggedCup && seatedThaAssemblies.find(({ cup }) => cup.id === draggedCup.id);
+  const cupDragKey = draggedCup && JSON.stringify([
+    draggedCup.id, draggedCup.cupConfig, draggedCup.cupLinerSeparate, draggedAssembly?.settings, cupCanvasDraft.values,
+  ]);
+  const cupDragRequest = useMemo(() => cupDragKey ? {
+    id: draggedCup.id,
+    seated: Boolean(draggedAssembly),
+    cup: normalizeLeftCupConfig({
+      ...draggedCup.cupConfig,
+      ...(draggedCup.cupLinerSeparate ? { showLiner: false } : {}),
+      ...cupCanvasDraft.values,
+    }),
+    settings: draggedAssembly?.settings,
+  } : null, [cupDragKey]);
+  const cupDragFrame = useStemOrientationPreview(cupDragRequest);
+
+  useEffect(() => {
+    if (!cupCanvasDraft) return;
+    if (draggedCup && cupCanvasDraft.committed) {
+      if (draggedAssembly && !Object.hasOwn(seatedThaImages, draggedAssembly.key)) return;
+    } else if (draggedCup?.id === selectedCutLayerId) {
+      return;
+    }
+    setCupCanvasDraft((current) => current === cupCanvasDraft ? null : current);
+  }, [cupCanvasDraft, draggedCup, draggedAssembly, selectedCutLayerId, seatedThaImages]);
+
   const [stemPreviewDraft, setStemPreviewDraft] = useState(null);
   const [stemDrafts, setStemDrafts] = useState({});
   const queuedStemDrafts = useRef(new Map());
@@ -4970,18 +5008,24 @@ export default function XrayCalibrationWorkspace({
   const stemPreviewFrame = useStemOrientationPreview(stemPreviewRequest);
 
   useEffect(() => {
-    if (!stemPreviewDraft || stemDrafts[stemPreviewDraft.id]) return;
+    if (!stemPreviewDraft) return;
+    if (stemPreviewDraft.canvasLayerId != null) {
+      if (stemPreviewDraft.canvasLayerId !== selectedCutLayerId) setStemPreviewDraft(null);
+      return;
+    }
+    if (stemDrafts[stemPreviewDraft.id]) return;
     if (previewSeated && !Object.hasOwn(seatedThaImages, previewSeated.key)) return;
     setStemPreviewDraft((current) => current === stemPreviewDraft ? null : current);
-  }, [stemPreviewDraft, stemDrafts, previewSeated, seatedThaImages]);
+  }, [stemPreviewDraft, stemDrafts, previewSeated, seatedThaImages, selectedCutLayerId]);
 
   const canvasDisplayLayers = useMemo(() => {
-    if (!(mmPerPixel > 0) || (!seatedThaAssemblies.length && !stemPreviewFrame)) return cutLayers;
+    if (!(mmPerPixel > 0) || (!seatedThaAssemblies.length && !stemPreviewFrame && !cupDragFrame)) return cutLayers;
     const replacements = new Map();
     const covered = new Set();
     for (const { cup, liner, members, key } of seatedThaAssemblies) {
       const live = stemPreviewFrame?.seated && stemPreviewFrame.id === liner.id ? stemPreviewFrame : null;
-      const preview = live || seatedThaImages[key];
+      const cupLive = cupDragFrame?.seated && cupDragFrame.id === cup.id ? cupDragFrame : null;
+      const preview = cupLive || live || seatedThaImages[key];
       if (!preview) continue;
       const angle = Number(cup.rotation || 0) * Math.PI / 180;
       const x = preview.offsetX / mmPerPixel * (cup.flipX ? -1 : 1);
@@ -4996,6 +5040,17 @@ export default function XrayCalibrationWorkspace({
         displayWidth: preview.widthMm / mmPerPixel, displayHeight: preview.heightMm / mmPerPixel,
       });
       members.forEach((layer) => covered.add(layer.id));
+    }
+    if (cupDragFrame && !cupDragFrame.seated && draggedCup) {
+      replacements.set(draggedCup.id, {
+        ...draggedCup,
+        id: `preview-cup-${draggedCup.id}`,
+        image: cupDragFrame.image,
+        sourceX: 0, sourceY: 0,
+        sourceWidth: cupDragFrame.image.width, sourceHeight: cupDragFrame.image.height,
+        displayWidth: cupDragFrame.widthMm / mmPerPixel,
+        displayHeight: cupDragFrame.heightMm / mmPerPixel,
+      });
     }
     if (stemPreviewFrame && !stemPreviewFrame.seated && previewLiner) {
       const members = cutLayers.filter((layer) => layer.groupId === previewLiner.groupId && getThaFemoralItem(layer.implantLibraryItemId));
@@ -5015,7 +5070,7 @@ export default function XrayCalibrationWorkspace({
       }
     }
     return cutLayers.filter((layer) => !covered.has(layer.id)).map((layer) => replacements.get(layer.id) || layer);
-  }, [cutLayers, mmPerPixel, seatedThaAssemblies, seatedThaImages, stemPreviewFrame, previewLiner]);
+  }, [cutLayers, mmPerPixel, seatedThaAssemblies, seatedThaImages, stemPreviewFrame, previewLiner, cupDragFrame, draggedCup]);
 
   const layerDisplayData = useMemo(() => {
     const map = new Map();
@@ -10852,7 +10907,7 @@ export default function XrayCalibrationWorkspace({
 
       for (let i = cutLayers.length - 1; i >= 0; i -= 1) {
         const layer = cutLayers[i];
-        if (layer.hidden) continue;
+        if (layer.hidden || (isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer))) continue;
         if (layer.rotationPivot?.enabled) {
           const pivot = layer.rotationPivot;
           const guides = pivot.guides || {
@@ -10912,7 +10967,7 @@ export default function XrayCalibrationWorkspace({
 
       return null;
     },
-    [cutLayers, isCoarsePointer, modelHeight, modelWidth, view.scale],
+    [cutLayers, isCoarsePointer, isPlanningLayout, planningProcedure, modelHeight, modelWidth, view.scale],
   );
 
   const isPointInCutLayer = useCallback((imagePoint, layer) => {
@@ -11202,7 +11257,8 @@ export default function XrayCalibrationWorkspace({
         imageCtx.shadowBlur = 0;
         imageCtx.shadowColor = "transparent";
 
-        if (selectedCutLayerIdsSet.has(layer.id) || planningGroupHighlight.has(planningObjectKey("layer", layer.id))) {
+        if (!(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer)) &&
+          (selectedCutLayerIdsSet.has(layer.id) || planningGroupHighlight.has(planningObjectKey("layer", layer.id)))) {
           const layerPalette = getLayerPalette(layer.id);
           imageCtx.strokeStyle = layerPalette.border;
           imageCtx.lineWidth = Math.max(
@@ -13340,7 +13396,8 @@ export default function XrayCalibrationWorkspace({
       (layer) =>
         !layer.hidden &&
         selectedCutLayerIdsSet.has(layer.id) &&
-        layer.id !== selectedCutLayerId,
+        layer.id !== selectedCutLayerId &&
+        !(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer)),
     );
     for (const layer of secondarySelectedCutLayers) {
       const corners = getLayerCorners(layer);
@@ -13363,7 +13420,7 @@ export default function XrayCalibrationWorkspace({
       overlayCtx.stroke();
       overlayCtx.restore();
     }
-    if (activeCutLayer && !activeCutLayer.hidden) {
+    if (activeCutLayer && !activeCutLayer.hidden && !(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(activeCutLayer))) {
       const isPulsingLayer =
         selectionPulse?.type === "layer" &&
         selectionPulse.id === activeCutLayer.id;
@@ -15097,10 +15154,7 @@ export default function XrayCalibrationWorkspace({
     ],
   );
 
-  const isCalibratedThaLayer = (layer) =>
-    layer.implantLibraryItemId === leftCupPresetItem.id ||
-    layer.implantLibraryItemId === "tha-v5-liner" ||
-    Boolean(getThaFemoralItem(layer.implantLibraryItemId));
+  const isCalibratedThaLayer = isThaModelLayer;
 
   // Derived key: only changes when physical-scaling-relevant properties change on
   // image-backed layers.  Free-line / free-cut warp layers are excluded because
@@ -27731,6 +27785,10 @@ export default function XrayCalibrationWorkspace({
         setNotice("Orientasi Stem belum diterapkan. Coba lagi sebelum menyimpan proyek.");
         return;
       }
+      if (cupCanvasCommit.current && !await cupCanvasCommit.current) {
+        setNotice("Orientasi Cup belum diterapkan. Coba lagi sebelum menyimpan proyek.");
+        return;
+      }
       const payload = await latestStemActions.current.buildProject();
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(payload)], { type: "application/json" }),
@@ -27959,7 +28017,7 @@ export default function XrayCalibrationWorkspace({
         if (!cutLayers.some((layer) => layer.id === layerId && layer.implantLibraryItemId === implant.id)) return false;
         const width = layerImage.naturalWidth;
         const height = layerImage.naturalHeight;
-        setCutLayers((layers) => layers.map((layer) => {
+        flushSync(() => setCutLayers((layers) => layers.map((layer) => {
           if (layer.id !== layerId || layer.implantLibraryItemId !== implant.id) return layer;
           const previousLabel = getLeftCupImplant(shellOnly ? { ...layer.cupConfig, showLiner: false } : layer.cupConfig).label;
           const name = layer.name?.startsWith(previousLabel)
@@ -27983,7 +28041,7 @@ export default function XrayCalibrationWorkspace({
             physicalHeightMm: footprintMm,
             physicalSizeLabel: `${footprintMm} x ${footprintMm} mm`,
           };
-        }));
+        })));
         setNotice("Pengaturan Cup 3D diperbarui.");
         return true;
       }
@@ -28007,6 +28065,32 @@ export default function XrayCalibrationWorkspace({
       setCupPresetBusy(false);
     }
   };
+
+  async function commitCanvasCupOrientation(layer, values) {
+    if (cupCanvasCommit.current || cupPresetPending.current) return false;
+    const draft = { id: layer.id, values };
+    setCupCanvasDraft(draft);
+    const task = addLeftCupPreset({ ...layer.cupConfig, ...values }, layer.id);
+    cupCanvasCommit.current = task;
+    try {
+      const applied = await task;
+      setCupCanvasDraft((current) => current === draft
+        ? applied ? { ...draft, committed: true } : null
+        : current);
+      return applied;
+    } finally {
+      cupCanvasCommit.current = null;
+    }
+  }
+
+  const canvasCupForRings = isPlanningLayout && planningProcedure === "hip" && hasCalibration &&
+    !selectedCutLayer?.hidden && selectedCutLayer?.implantLibraryItemId === leftCupPresetItem.id
+    ? selectedCutLayer : null;
+  const canvasCupRingCenter = canvasCupForRings
+    ? imageToScreenPoint(canvasCupForRings.centerX, canvasCupForRings.centerY) : null;
+  const canvasCupRingConfig = canvasCupForRings && normalizeLeftCupConfig(canvasCupForRings.cupConfig);
+  const cupRingVisible = canvasCupRingCenter && canvasCupRingCenter.x >= 0 && canvasCupRingCenter.x <= viewport.width &&
+    canvasCupRingCenter.y >= 0 && canvasCupRingCenter.y <= viewport.height;
 
   const addThaLinerGroup = async (config, cupId) => {
     const cup = cutLayers.find((layer) => layer.id === cupId);
@@ -28281,8 +28365,34 @@ export default function XrayCalibrationWorkspace({
     stemCommitTimer.current = window.setTimeout(() => void flushStemOrientation(), 180);
   }
 
+  const selectedFemoral = getThaFemoralItem(selectedCutLayer?.implantLibraryItemId);
+  const canvasFemoralGroup = isPlanningLayout && planningProcedure === "hip" &&
+    hasCalibration && selectedCutLayer && (selectedFemoral || selectedCutLayer.implantLibraryItemId === "tha-v5-liner") && !selectedCutLayer.hidden &&
+    thaGroups.find((group) => group.memberIds.includes(selectedCutLayer.id));
+  const canvasFemoralPivot = canvasFemoralGroup && (cutLayers.find((layer) =>
+    canvasFemoralGroup.memberIds.includes(layer.id) && layer.implantLibraryItemId?.startsWith("tha-v5-head-")) || selectedCutLayer);
+  const canvasFemoralCenter = canvasFemoralPivot && imageToScreenPoint(canvasFemoralPivot.centerX, canvasFemoralPivot.centerY);
+  const femoralRingVisible = canvasFemoralCenter && canvasFemoralCenter.x >= 0 && canvasFemoralCenter.x <= viewport.width &&
+    canvasFemoralCenter.y >= 0 && canvasFemoralCenter.y <= viewport.height;
+  const femoralDraftValues = canvasFemoralGroup && (
+    stemPreviewDraft?.canvasLayerId === selectedCutLayer.id
+      ? stemPreviewDraft.values : canvasFemoralGroup.draft?.values
+  );
+
+  function moveThaModelsByScreen(dx, dy) {
+    const origin = screenToImagePoint(0, 0);
+    const target = screenToImagePoint(dx, dy);
+    const x = target.x - origin.x;
+    const y = target.y - origin.y;
+    setCutLayers((layers) => layers.map((layer) => isThaModelLayer(layer)
+      ? { ...layer, centerX: layer.centerX + x, centerY: layer.centerY + y }
+      : layer));
+  }
+
   const planningActions = {
     openPracticeImage,
+    moveThaModelsByScreen,
+    setThaMoveDragging: setHistoryPaused,
     addLeftCupPreset,
     addThaLinerGroup,
     seatThaLinerGroup,
@@ -47108,6 +47218,7 @@ export default function XrayCalibrationWorkspace({
               >
                 {selectedCutLayer &&
                 selectedLayerToolbarAnchor &&
+                !(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(selectedCutLayer)) &&
                 !(
                   selectedCutLayer.kind === "free-line" &&
                   selectedFreeLinePointIndex !== null
@@ -47118,6 +47229,7 @@ export default function XrayCalibrationWorkspace({
                     exit={{ opacity: 0, y: -8, scale: 0.98 }}
                     transition={PANEL_SPRING}
                     className="absolute z-30 select-none"
+                    data-layer-canvas-toolbar=""
                     style={
                       layerBarDragPos
                         ? {
@@ -53515,6 +53627,40 @@ export default function XrayCalibrationWorkspace({
                     <style>{`@keyframes canvas-shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(200%); } }`}</style>
                   </div>
                 )}
+                {cupRingVisible && (
+                  <PlanningImplantCanvasRings
+                    key={`cup-${canvasCupForRings.id}`}
+                    label="Cup"
+                    rings={cupOrientationRings}
+                    center={canvasCupRingCenter}
+                    radius={clamp(canvasCupRingConfig.size / mmPerPixel * view.scale / 2 + 28, 58, 150)}
+                    values={{
+                      ...canvasCupRingConfig,
+                      ...(cupCanvasDraft?.id === canvasCupForRings.id ? cupCanvasDraft.values : null),
+                    }}
+                    busy={cupPresetBusy}
+                    onPreview={(values) => setCupCanvasDraft(values ? { id: canvasCupForRings.id, values } : null)}
+                    onCommit={(values) => commitCanvasCupOrientation(canvasCupForRings, values)}
+                  />
+                )}
+                {femoralRingVisible && (
+                  <PlanningImplantCanvasRings
+                    key={`femoral-${selectedCutLayer.id}`}
+                    label={selectedFemoral?.type === "stem" ? "Stem" : selectedFemoral ? "Head" : "Grup THA"}
+                    rings={femoralOrientationRings}
+                    center={canvasFemoralCenter}
+                    radius={clamp(canvasFemoralGroup.settings.headSize / mmPerPixel * view.scale / 2 + 30, 54, 125)}
+                    values={{ ...canvasFemoralGroup.settings, ...femoralDraftValues }}
+                    busy={false}
+                    onPreview={(values) => {
+                      setStemPreviewDraft((current) => values
+                        ? { id: canvasFemoralGroup.id, canvasLayerId: selectedCutLayer.id,
+                            values: { ...queuedStemDrafts.current.get(canvasFemoralGroup.id), ...values } }
+                        : current?.canvasLayerId === selectedCutLayer.id ? null : current);
+                    }}
+                    onCommit={(values) => queueStemOrientation(canvasFemoralGroup.id, values)}
+                  />
+                )}
                 <canvas
                   ref={imageCanvasRef}
                   aria-hidden="true"
@@ -53681,138 +53827,37 @@ export default function XrayCalibrationWorkspace({
                 {selectedCutLayer &&
                   isWarpableImageLayer(selectedCutLayer) &&
                   !isEditableMaskLayer(selectedCutLayer) &&
-                  !mobileCanvasFocusMode &&
-                  (!isMobileViewport || isImplantWarpEnabled(selectedCutLayer)) && (
-                    <div
-                      className={`pointer-events-auto absolute z-30 ${isMobileViewport ? "top-14 right-2" : "bottom-4 left-1/2 -translate-x-1/2"}`}
-                      style={{
-                        filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.18))",
-                      }}
-                    >
-                      <div
-                        className={`flex flex-wrap items-center border border-[var(--soft-border)] text-[var(--soft-text)] backdrop-blur-sm [background:var(--soft-raised-bg)] ${isMobileViewport ? `${simpleLayerBendOpen ? "max-w-[min(210px,calc(100vw-16px))]" : "max-w-max"} gap-1 rounded-lg px-1 py-1` : "max-w-[min(320px,calc(100vw-24px))] gap-1.5 rounded-xl px-2 py-1.5"}`}
-                        style={{
-                          boxShadow:
-                            "4px 4px 14px rgba(148,163,184,0.28),-3px -3px 10px rgba(255,255,255,0.82)",
-                        }}
-                      >
-                        {isMobileViewport ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSimpleLayerBendOpen((value) => !value)
-                            }
-                            aria-expanded={simpleLayerBendOpen}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[7px] font-black ${
-                              isImplantWarpEnabled(selectedCutLayer)
-                                ? "border-emerald-400/70 bg-emerald-500 text-white"
-                                : "border-white/70 bg-[#eef2f7] text-slate-500"
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${isImplantWarpEnabled(selectedCutLayer) ? "bg-white" : "bg-slate-400"}`}
-                            />
-                            Bend{" "}
-                            {isImplantWarpEnabled(selectedCutLayer)
-                              ? "Aktif"
-                              : "Nonaktif"}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={
-                              isImplantWarpEnabled(selectedCutLayer)
-                                ? resetImplantWarpForSelectedLayer
-                                : enableImplantWarpForSelectedLayer
-                            }
-                            aria-pressed={isImplantWarpEnabled(
-                              selectedCutLayer,
-                            )}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[9px] font-black transition ${
-                              isImplantWarpEnabled(selectedCutLayer)
-                                ? "border-emerald-400/70 bg-emerald-500 text-white"
-                                : "border-white/70 bg-[#eef2f7] text-slate-500"
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${isImplantWarpEnabled(selectedCutLayer) ? "bg-white" : "bg-slate-400"}`}
-                            />
-                            Bend{" "}
-                            {isImplantWarpEnabled(selectedCutLayer)
-                              ? "Aktif"
-                              : "Nonaktif"}
-                          </button>
-                        )}
-                        {!isMobileViewport || simpleLayerBendOpen ? (
-                          <>
-                            {isMobileViewport ? (
-                              <button
-                                type="button"
-                                onClick={
-                                  isImplantWarpEnabled(selectedCutLayer)
-                                    ? resetImplantWarpForSelectedLayer
-                                    : enableImplantWarpForSelectedLayer
-                                }
-                                className="rounded-lg border border-white/70 bg-[#eef2f7] px-1.5 py-1 text-[7px] font-black text-violet-700"
-                              >
-                                {isImplantWarpEnabled(selectedCutLayer)
-                                  ? "Matikan"
-                                  : "Aktifkan"}
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={addImplantWarpAnchor}
-                              disabled={!isImplantWarpEnabled(selectedCutLayer)}
-                              className={`${isMobileViewport ? "rounded-lg px-1.5 py-1 text-[7px]" : "rounded-[12px] px-2 py-1.5 text-[10px]"} border border-white/70 bg-[#eef2f7] font-black text-blue-700 disabled:opacity-40`}
-                            >
-                              + Titik
+                  !mobileCanvasFocusMode && (
+                    <div className={planningStyles.bendCanvasToolbar}>
+                      <button type="button" className={planningStyles.bendCanvasLauncher}
+                        title="Bend Implan" aria-label="Bend Implan" aria-expanded={simpleLayerBendOpen}
+                        data-active={isImplantWarpEnabled(selectedCutLayer)}
+                        onClick={() => setSimpleLayerBendOpen((value) => !value)}>
+                        <Spline size={17} aria-hidden="true" />
+                      </button>
+                      {simpleLayerBendOpen && (
+                        <div className={planningStyles.bendCanvasPanel} role="group" aria-label="Kontrol Bend Implan">
+                          <div>
+                            <button type="button" onClick={isImplantWarpEnabled(selectedCutLayer)
+                              ? resetImplantWarpForSelectedLayer : enableImplantWarpForSelectedLayer}>
+                              {isImplantWarpEnabled(selectedCutLayer) ? "Matikan" : "Aktifkan"}
                             </button>
-                            <button
-                              type="button"
-                              onClick={deleteImplantWarpAnchor}
-                              disabled={
-                                !isImplantWarpEnabled(selectedCutLayer) ||
-                                selectedFreeLinePointIndex === null ||
-                                getImplantWarpAnchors(selectedCutLayer)
-                                  .length <= 2
-                              }
-                              className={`${isMobileViewport ? "rounded-lg px-1.5 py-1 text-[7px]" : "rounded-[12px] px-2 py-1.5 text-[10px]"} border border-white/70 bg-[#eef2f7] font-black text-rose-600 disabled:opacity-40`}
-                            >
-                              Hapus
-                            </button>
-                            <input
-                              type="range"
-                              min={0}
-                              max={160}
-                              step={1}
+                            <button type="button" onClick={addImplantWarpAnchor}
+                              disabled={!isImplantWarpEnabled(selectedCutLayer)}>+ Titik</button>
+                            <button type="button" onClick={deleteImplantWarpAnchor}
+                              disabled={!isImplantWarpEnabled(selectedCutLayer) || selectedFreeLinePointIndex === null ||
+                                getImplantWarpAnchors(selectedCutLayer).length <= 2}>Hapus</button>
+                          </div>
+                          <label>
+                            <input type="range" min={0} max={160} step={1}
                               disabled={!isImplantWarpEnabled(selectedCutLayer)}
-                              value={Math.round(
-                                Number(
-                                  selectedCutLayer.implantWarp?.strength ?? 0.9,
-                                ) * 100,
-                              )}
-                              onChange={(event) =>
-                                updateImplantWarpStrength(
-                                  Number(event.target.value) / 100,
-                                )
-                              }
-                              className={`${isMobileViewport ? "h-1.5 w-24" : "h-2 w-20"} accent-violet-600 disabled:opacity-40`}
-                              aria-label="Kekuatan bend implant"
-                            />
-                            <span
-                              className={`${isMobileViewport ? "w-7 text-[7px]" : "w-8 text-[10px]"} text-right font-black text-slate-500`}
-                            >
-                              {Math.round(
-                                Number(
-                                  selectedCutLayer.implantWarp?.strength ?? 0.9,
-                                ) * 100,
-                              )}
-                              %
-                            </span>
-                          </>
-                        ) : null}
-                      </div>
+                              value={Math.round(Number(selectedCutLayer.implantWarp?.strength ?? 0.9) * 100)}
+                              onChange={(event) => updateImplantWarpStrength(Number(event.target.value) / 100)}
+                              aria-label="Kekuatan bend implant" />
+                            <output>{Math.round(Number(selectedCutLayer.implantWarp?.strength ?? 0.9) * 100)}%</output>
+                          </label>
+                        </div>
+                      )}
                     </div>
                   )}
 

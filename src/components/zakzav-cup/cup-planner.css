@@ -130,3 +130,22 @@
   color: var(--text);
   font: inherit;
 }
+
+.zc-settings-host .zc-settings-dialog {
+  inset: 8px 8px auto auto;
+  width: min(318px, calc(100vw - 16px));
+  max-height: min(570px, calc(100dvh - 16px));
+  margin: 0;
+}
+.zc-settings-host :is(.zc-settings-header, .zc-settings-footer) { padding: 6px 8px; }
+.zc-settings-host .zc-section, .zc-settings-host .zc-femoral-fields { padding: 7px 8px; }
+@media (max-width: 760px) {
+  .zc-settings-host .zc-settings-dialog { width: min(280px, calc(100vw - 16px)); max-height: 65dvh; border-radius: 10px; }
+}
+
+
+.zc-settings-host .zc-settings-dialog[data-centered="true"] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+}

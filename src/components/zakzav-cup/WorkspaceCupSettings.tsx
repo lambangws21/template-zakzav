@@ -9,6 +9,7 @@ import { CupInspector } from "./CupPlanner";
 
 type Props = {
   config: CupConfig;
+  adding?: boolean;
   busy: boolean;
   shellOnly?: boolean;
   error: string;
@@ -19,7 +20,7 @@ type Props = {
 };
 
 export default function WorkspaceCupSettings({
-  config, busy, shellOnly, error, actionLabel, onChange, onApply, onClose,
+  config, adding, busy, shellOnly, error, actionLabel, onChange, onApply, onClose,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -35,6 +36,7 @@ export default function WorkspaceCupSettings({
       <dialog
         ref={dialogRef}
         className="zc-settings-dialog"
+        data-centered={adding || undefined}
         aria-labelledby={titleId}
         onCancel={(event) => {
           event.preventDefault();
