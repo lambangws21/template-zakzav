@@ -23,6 +23,7 @@ import {
   SLIDE_UP_VARIANTS,
 } from "@/lib/uiTokens";
 import ThemeToggle from "@/components/ThemeToggle";
+import CoronalPlannerLauncher from "@/components/coronalPlanner/CoronalPlannerLauncher";
 import LayerNameInput from "@/components/LayerNameInput";
 import TkrProblemsDialog from "@/components/digitalTemplating/TkrProblemsDialog";
 import LogoutButton from "@/components/LogoutButton";
@@ -46245,6 +46246,18 @@ export default function XrayCalibrationWorkspace({
                   >
                     {tool === "editHkaHandle" ? "Edit HKA Points aktif — ketuk untuk selesai" : "Edit HKA Points (geser titik)"}
                   </button>
+                  <CoronalPlannerLauncher
+                    seed={{
+                      mode: planningSession.tkaImageMode === "ap" ? "ap" : "long",
+                      side: String(planningSession.side).toLowerCase() === "left" ? "L" : "R",
+                      src: image?.currentSrc || image?.src || null,
+                      width: imageWidth,
+                      height: imageHeight,
+                      rawLandmarks: hkaSets.find((item) => item.id === activeTkaJointAngles?.id) || null,
+                      mmPerPixel: hasCalibration ? mmPerPixel : null,
+                      cropped: Boolean(cropRect),
+                    }}
+                  />
                   <PlanningCorrectionControls
                     modes={[
                       { key: "valgusCut", label: "Distal Femoral Cut" },
