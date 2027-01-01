@@ -6,10 +6,15 @@ const edge = 410;
 const center = { x: 205, y: 165 };
 const canvas = new OffscreenCanvas(edge, edge);
 
-self.onmessage = async ({ data: { id, seated, cup, settings, tka } }) => {
+self.onmessage = async ({ data: { id, seated, cup, settings, tka, final } }) => {
   try {
     if (tka) {
-      const footprintMm = await projectTkaModelAssembly(canvas, tka, 1.5);
+      const footprintMm = await projectTkaModelAssembly(canvas, tka, final ? 3 : 1.5);
+      if (final) {
+        const blob = await canvas.convertToBlob({ type: "image/png" });
+        self.postMessage({ id, seated, blob, footprintMm });
+        return;
+      }
       const image = canvas.transferToImageBitmap();
       self.postMessage({ id, seated, image, widthMm: footprintMm, heightMm: footprintMm }, [image]);
       return;

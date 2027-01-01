@@ -47,7 +47,20 @@ export type WorkspaceSeed = CanvasSeed & {
 };
 /** Cortex: four shaft edge points per bone. Midpoint: the original two manual centres. */
 export type ShaftMethod = "cortex" | "cortex3" | "midpoint";
+export const CORONAL_TABS = ["Titik", "Hasil", "Simulasi", "Tampilan"] as const;
+export type CoronalTab = typeof CORONAL_TABS[number];
+export type CoronalReview = {
+  tab: CoronalTab;
+  active: Key;
+  display: import("./overlay.ts").DisplayMode;
+  show: import("./overlay.ts").Visibility;
+  lineWidth: number;
+  showExisting: boolean;
+  placing: boolean;
+  previewing: import("./preview.ts").PreviewMode;
+};
 export type CoronalCase = {
+  review?: CoronalReview;
   shaftMethod?: ShaftMethod;
   frame: Frame;
   imageId: string;
@@ -155,11 +168,18 @@ export function matches(d: CoronalCase | undefined, s: WorkspaceSeed) {
   return (
     !!d &&
     d.imageId === s.imageId &&
+    d.mode === s.mode &&
     d.cropId === s.cropId &&
     d.side === s.side &&
     d.frame.width === s.width &&
     d.frame.height === s.height
   );
+}
+/** Existing plans without review metadata reopen at results when landmarks are complete. */
+export function coronalReviewTab(d: CoronalCase, requested?: unknown): CoronalTab {
+  if (CORONAL_TABS.includes(requested as CoronalTab)) return requested as CoronalTab;
+  if (CORONAL_TABS.includes(d.review?.tab as CoronalTab)) return d.review!.tab;
+  return coronalLandmarkProgress(d, d.mode).complete ? "Hasil" : "Titik";
 }
 /** Measurement-only landmarks: preserve all raw cortex clicks when fitting the axis. */
 export function measurementLandmarks(d: CoronalCase): Landmarks {

@@ -1723,7 +1723,7 @@ export default function PlanningWorkspace({
     primaryWizardRef.current = key;
     setSheet(null);
     setWorkflowOpen(false);
-    openCoronal?.("Titik");
+    openCoronal?.();
   }, [enabled, procedure, hasImage, session.step, session.side, session.tkaImageMode, imageName, canProceed, coronalActive, bonePanel, activeAnalysisItemComplete, openCoronal]);
   useEffect(() => {
     const hipGuidePreview = procedure === "hip" && canProceed && session.step === 0;
@@ -1919,7 +1919,7 @@ export default function PlanningWorkspace({
     onSelectImplant(itemId);
     onSelectLayer?.(null);
   };
-  const openPrimaryCoronal = (tab = "Titik") => {
+  const openPrimaryCoronal = (tab) => {
     setSheet(null);
     setWorkflowOpen(false);
     setGuideItemId(null);

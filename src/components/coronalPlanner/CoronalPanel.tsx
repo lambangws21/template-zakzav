@@ -1112,7 +1112,6 @@ const TAB_ICONS = {
 };
 export default function CoronalPanel({
   control: c,
-  initialTab = "Titik",
   onModeChange,
   onExportPng,
   onCreateResectionLayer,
@@ -1122,7 +1121,6 @@ export default function CoronalPanel({
   hasRealCut,
   onSavedResectionVisibility,
 }: {
-  initialTab?: (typeof TABS)[number];
   onModeChange?: (mode: "ap" | "long") => void;
   control: Controller;
   onExportPng: () => void;
@@ -1137,14 +1135,11 @@ export default function CoronalPanel({
     bone?: Bone,
   ) => void;
 }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>(initialTab);
+  const tab = c.tab;
   const [expanded, setExpanded] = useState(false);
   const d = c.live,
     side = c.seed.side === "L" ? "Kiri" : "Kanan";
-  const changeTab = (next: (typeof TABS)[number]) => {
-    setTab(next);
-    if (next === "Titik" || next === "Tampilan") c.setPreviewing(false);
-  };
+  const changeTab = c.changeTab;
   return (
     <section
       className="flex h-full min-h-0 min-w-0 flex-col text-sm"
@@ -1204,7 +1199,6 @@ export default function CoronalPanel({
             if (c.mode !== which) {
               c.select(which);
               onModeChange?.(which);
-              changeTab("Titik");
             }
           }}
           options={[

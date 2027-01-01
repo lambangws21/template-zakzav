@@ -9442,7 +9442,6 @@ export default function XrayCalibrationWorkspace({
   },[currentCoronalCase,savedCoronalCase,image,kneeSession.side,coronalSeed.mode,coronalSeed.side,coronalSeed.cropId,coronalSeed.imageId,coronalSeed.width,coronalSeed.height,coronalSeed.mmPerPixel]);
   const primaryCoronalProgress=coronalLandmarkProgress(primaryCoronalCase,coronalSeed.mode);
   const primaryCoronalMetrics=useMemo(()=>coronalWorkflowMetrics(primaryCoronalCase),[primaryCoronalCase]);
-  const [coronalInitialTab,setCoronalInitialTab]=useState("Titik");
   const boneSource=useMemo(()=>{
     if(!boneTab||planningProcedure!=="tka"||!primaryCoronalCase)return null;
     const points=measurementLandmarks(primaryCoronalCase),r=coronalResults(primaryCoronalCase);
@@ -9728,7 +9727,7 @@ export default function XrayCalibrationWorkspace({
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     },"image/png");
   }
-  function openCoronalPlanner(tab = "Titik") {
+  function openCoronalPlanner(tab) {
     if (!image || !kneeSession.side) {
       setNotice("Pilih citra X-ray dan sisi lutut sebelum membuka Coronal Alignment.");
       return;
@@ -9738,8 +9737,7 @@ export default function XrayCalibrationWorkspace({
     setSelectedCutLayerId(null);
     setSelectedCutLayerExtraIds([]);
     setBoneTab(null);
-    setCoronalInitialTab(typeof tab==="string"&&["Titik","Hasil","Simulasi","Tampilan"].includes(tab)?tab:"Titik");
-    coronal.open();
+    coronal.open(typeof tab === "string" && ["Titik", "Hasil", "Simulasi", "Tampilan"].includes(tab) ? tab : undefined);
   }
   useEffect(() => {
     if (planningProcedure !== "tka" && coronal.opened) coronal.close();
@@ -29677,7 +29675,7 @@ export default function XrayCalibrationWorkspace({
           icon:DraftingCompass,
           required:true,
           available:Boolean(image&&kneeSession.side),
-          action:()=>openCoronalPlanner("Titik"),
+          action:()=>openCoronalPlanner(),
           active:coronalOpen,
           complete:primaryCoronalProgress.complete,
           instruction:"Korteks medial/lateral, pusat shaft, dan joint line dalam satu wizard.",
@@ -46802,7 +46800,7 @@ export default function XrayCalibrationWorkspace({
             openBone={() => { if(coronalOpen) persistPlannerArtifacts("coronal"); coronal.close(); handleToolChange("pan"); setSelectedCutLayerId(null); setSelectedCutLayerExtraIds([]); setBoneTab("Setup"); }}
             openCoronal={openCoronalPlanner}
             coronalActive={coronalOpen}
-            coronalPanel={coronalOpen ? <CoronalPanel initialTab={coronalInitialTab} onModeChange={mode=>updatePlanningSession({...kneeSession,tkaImageMode:mode==="ap"?"ap":"long-leg"},{imageModeOnly:true})} control={{...coronal,close:()=>{persistPlannerArtifacts("coronal");coronal.close();}}} onExportPng={exportCoronalPng} onCreateResectionLayer={selection=>addResectionLayers(selection,"coronal")} onRealCut={mode=>createPlannerRealCut("coronal",mode)} hasRealCut={hasPlannerRealCut} onSavedResectionVisibility={setSavedResectionVisibility} onResection={continueToResection} onCalibrate={calibrateFromCoronal}/> : null}
+            coronalPanel={coronalOpen ? <CoronalPanel onModeChange={mode=>updatePlanningSession({...kneeSession,tkaImageMode:mode==="ap"?"ap":"long-leg"},{imageModeOnly:true})} control={{...coronal,close:()=>{persistPlannerArtifacts("coronal");coronal.close();}}} onExportPng={exportCoronalPng} onCreateResectionLayer={selection=>addResectionLayers(selection,"coronal")} onRealCut={mode=>createPlannerRealCut("coronal",mode)} hasRealCut={hasPlannerRealCut} onSavedResectionVisibility={setSavedResectionVisibility} onResection={continueToResection} onCalibrate={calibrateFromCoronal}/> : null}
             bonePanel={boneOpen ? (
               <BonePanel key={boneKey} plan={bonePlan || initialPlan(modelWidth, modelHeight, kneeSession.side === "left", longLeg)}
                 tab={bonePlan?.confirmed ? boneTab : "Setup"} setTab={stage=>{if(stage===null)persistPlannerArtifacts("bone");setBoneTab(stage);}} save={saveBone}

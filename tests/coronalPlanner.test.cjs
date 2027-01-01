@@ -1474,16 +1474,20 @@ test("saved resection guides retain the original cut orientation and separately 
 test("primary coronal wizard tracks cortical progress and active illustration points", () => {
   const { coronalLandmarkProgress, coronalWorkflowMetrics } =
     loadModule("workspace");
-  const { coronalGuidePoint } = loadModule("demo");
+  const { coronalGuidePoint, coronalGuideImage } = loadModule("demo");
   for (const mode of ["ap", "long"]) {
     for (const method of ["cortex", "cortex3", "manual"]) {
       for (const key of coronalLandmarkProgress(null, mode, method).keys) {
         for (const side of ["L", "R"]) {
-          const medialLeft = coronalGuidePoint(key, side, true);
-          const medialRight = coronalGuidePoint(key, side, false);
+          const guide = coronalGuideImage(mode, side);
+          const medialLeft = coronalGuidePoint(key, side, true, mode);
+          const medialRight = coronalGuidePoint(key, side, false, mode);
           assert.ok(medialLeft && medialRight, key);
-          assert.equal(medialLeft.x + medialRight.x, 1024);
+          assert.equal(medialLeft.x + medialRight.x, guide.width);
           assert.equal(medialLeft.y, medialRight.y);
+          assert.ok(medialLeft.x >= 0 && medialLeft.x <= guide.width && medialLeft.y >= 0 && medialLeft.y <= guide.height, key);
+          assert.match(guide.src, /\.jpg$/);
+          assert.ok(guide.sourceUrl && guide.licenseUrl);
         }
       }
     }
@@ -1708,4 +1712,36 @@ test("VCA keeps its sign when the anatomical axis lies medial to the mechanical"
   const ap = measureBone(leg(6), "ap", "femur", true);
   assert.equal(ap.vca, null);
   assert.equal(ap.mechanicalOffset, null);
+});
+
+test("identical coronal geometry reuses the calculation and invalidates when inputs change", () => {
+  const data = fill(AP_POINTS);
+  const first = results(data);
+  assert.equal(results(data), first);
+  data.fTarget = { ...data.fTarget, depth: 9 };
+  const changedTarget = results(data);
+  assert.notEqual(changedTarget, first);
+  data.points.fMed = { x: data.points.fMed.x, y: data.points.fMed.y + 8 };
+  const changedPoint = results(data);
+  assert.notEqual(changedPoint, changedTarget);
+  assert.notEqual(changedPoint.f.anatomicalAngle, changedTarget.f.anatomicalAngle);
+  assert.equal(results(data), changedPoint);
+});
+
+test("review resumes the saved Coronal tab with landmarks and cuts intact", () => {
+  const { coronalReviewTab, restoreCase } = loadModule("workspace");
+  const seed = emptySeed();
+  const original = fill(AP_POINTS, seed);
+  assert.equal(coronalReviewTab(original), "Hasil");
+  assert.equal(coronalReviewTab(newCase(seed)), "Titik");
+  const review = { tab: "Simulasi", active: "tMed", display: "tibia", lineWidth: 3, showExisting: true, placing: true, previewing: false, show: { reference: false, actual: true, mechanical: true, cut: true } };
+  const updated = { ...original, fTarget: { ...original.fTarget, depth: 9 }, review };
+  const restored = restoreCase(updated, { ...seed, imageId: "reopened" });
+  assert.equal(coronalReviewTab(restored), "Simulasi");
+  assert.equal(coronalReviewTab(restored, "Titik"), "Titik");
+  assert.deepEqual(restored.review, review);
+  assert.deepEqual(restored.points, original.points);
+  assert.equal(restored.fTarget.depth, 9);
+  assert.equal(restoreCase(updated, { ...seed, mode: "long" }), null);
+  assert.equal(restoreCase(updated, { ...seed, side: "R" }), null);
 });

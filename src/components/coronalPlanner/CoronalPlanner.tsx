@@ -26,6 +26,9 @@ import {
   matches,
   newCase,
   pairAvailable,
+  coronalReviewTab,
+  type CoronalTab,
+  type CoronalReview,
   type Cases,
   type CoronalCase,
   type ShaftMethod,
@@ -70,16 +73,12 @@ export function useCoronalPlanner(
   const [cutting, setCutting] = useState(false),
     [placing, setPlacing] = useState(true),
     [confirmed, setConfirmed] = useState(false);
-  const [show, setShow] = useState<Visibility>({
-    reference: true,
-    mechanical: true,
-    actual: true,
-    cut: true,
-    hatch: true,
-    hatchOpacity: 0.65,
-    thickness: true,
-    compact: true,
-  });
+  const defaultShow: Visibility = {
+    reference: true, mechanical: true, actual: true, cut: true,
+    hatch: true, hatchOpacity: 0.65, thickness: true, compact: true,
+  };
+  const [show, setShow] = useState<Visibility>(defaultShow);
+  const [tab, setTab] = useState<CoronalTab>("Titik");
   const [display, setDisplay] = useState<DisplayMode>("both");
   const [lineWidth, setLineWidth] = useState(2);
   const [showExisting, setShowExisting] = useState(false);
@@ -99,6 +98,27 @@ export function useCoronalPlanner(
     cropId: string;
     pane?: Bone;
   } | null>(null);
+  const dragFrame = useRef<number | null>(null);
+  const pendingDrag = useRef<(() => void) | null>(null);
+  function cancelDragFrame() {
+    if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+    dragFrame.current = null;
+    pendingDrag.current = null;
+  }
+  function flushDragFrame() {
+    const update = pendingDrag.current;
+    cancelDragFrame();
+    update?.();
+  }
+  function queueDragFrame(update: () => void) {
+    pendingDrag.current = update;
+    if (dragFrame.current === null) {
+      dragFrame.current = requestAnimationFrame(() => {
+        dragFrame.current = null;
+        flushDragFrame();
+      });
+    }
+  }
   const current = mode === "compare" ? undefined : cases[mode],
     same = matches(current, seed);
   const live = opened && same ? current : undefined;
@@ -135,32 +155,59 @@ export function useCoronalPlanner(
     setActive(nextMissing(live, key, keys) ?? key);
     setConfirmed(false);
   }
-  const bind = (which: Mode) => {
+  function snapshotReview(d: CoronalCase): CoronalCase {
+    const review: CoronalReview = { tab, active, show, display, lineWidth, showExisting, placing, previewing };
+    return { ...d, review };
+  }
+  function saveReview() {
+    if (!live) return;
+    const saved = snapshotReview(live);
+    setCases((old) => ({ ...old, [saved.mode]: saved }));
+    store?.save(saved);
+  }
+  function restoreReview(d: CoronalCase, requested?: CoronalTab) {
+    const review = d.review;
+    const nextTab = coronalReviewTab(d, requested);
+    const nextDisplay = review && ["both", "femur", "tibia", "split"].includes(review.display) ? review.display : "both";
+    const keys = displayKeys(d, nextDisplay);
+    setTab(nextTab);
+    setDisplay(nextDisplay);
+    setActive(review?.active && keys.includes(review.active) ? review.active : firstKey(d, keys));
+    setShow({ ...defaultShow, ...review?.show });
+    setLineWidth(Number.isFinite(review?.lineWidth) ? review!.lineWidth : 2);
+    setShowExisting(review?.showExisting === true);
+    setPlacing(review?.placing !== false);
+    setPreviewing(nextTab === "Simulasi" && (review?.previewing === "cut" || review?.previewing === "aligned") ? review.previewing : false);
+  }
+  const bind = (which: Mode, requested?: CoronalTab) => {
     const at = { ...seed, mode: which };
     const next = restoreCase(store?.load(which, seed.side), at) ?? newCase(at);
     if (!next) return;
     setCases((old) => ({ ...old, [which]: next }));
     setMode(which);
-    setDisplay("both");
-    setActive(firstKey(next));
+    restoreReview(next, requested);
     forget();
     setConfirmed(false);
-    setPlacing(true);
   };
-  function open() {
+  function open(requested?: CoronalTab) {
+    if (opened && live && mode === seed.mode) {
+      if (requested) changeTab(requested);
+      return;
+    }
     setOpened(true);
-    setPlacing(true);
     setMode(seed.mode);
-    setDisplay("both");
-    setPreviewing(false);
     const current = cases[seed.mode];
-    if (matches(current,seed)) setActive(firstKey(current!));
-    else bind(seed.mode);
+    if (matches(current, seed)) restoreReview(current!, requested);
+    else bind(seed.mode, requested);
   }
   function close() {
-    if (live) store?.save(live);
+    saveReview();
     setOpened(false);
     drag.current = null;
+  }
+  function changeTab(next: CoronalTab) {
+    setTab(next);
+    if (next === "Titik" || next === "Tampilan") setPreviewing(false);
   }
   function patch(value: Partial<CoronalCase>) {
     if (mode === "compare" || !live) return;
@@ -169,12 +216,15 @@ export function useCoronalPlanner(
   }
   function select(which: ActiveMode) {
     if (which === mode) return;
-    if (live) store?.save(live);
+    saveReview();
     setMode(which);
-    setDisplay("both");
     const saved = which === "compare" ? undefined : cases[which];
-    if (saved) setActive(firstKey(saved));
-    setPreviewing(false);
+    if (saved && matches(saved, { ...seed, mode: which as Mode })) restoreReview(saved);
+    else {
+      setTab("Titik");
+      setDisplay("both");
+      setPreviewing(false);
+    }
     forget();
     drag.current = null;
   }
@@ -191,19 +241,22 @@ export function useCoronalPlanner(
     if (scale !== live.inheritedScale || scaleSource !== live.scaleSource) patch({ inheritedScale: scale, scaleSource, knownMm: null });
   }, [seed.mmPerPixel, live?.inheritedScale, live?.scaleSource, live?.imageId]);
   useEffect(() => {
+    cancelDragFrame();
     drag.current = null;
     setCutting(false);
+    return cancelDragFrame;
   }, [seed.imageId, seed.cropId, seed.side, mode, opened, display]);
   // Wait for a pause so dragging a landmark does not rewrite the project on every move.
   useEffect(() => {
     if (!live) return;
-    const timer = setTimeout(() => store?.save(live), 400);
+    const timer = setTimeout(() => store?.save(snapshotReview(live)), 400);
     return () => clearTimeout(timer);
-  }, [live]);
+  }, [live, tab, active, show, display, lineWidth, showExisting, placing, previewing]);
   function pointer(event: Pointer, phase: "start" | "move" | "end") {
     const old = drag.current;
     if (phase === "end") {
       if (!old || old.id !== event.pointerId) return false;
+      flushDragFrame();
       drag.current = null;
       setCutting(false);
       if (old.pending && event.type === "pointerup" && live && old.mode === mode && old.imageId === live.imageId && old.cropId === live.cropId)
@@ -343,20 +396,25 @@ export function useCoronalPlanner(
         remember(old.before);
         old.before = undefined;
       }
-      if (old.cut && old.startPoint) {
-        const target = moveCoronalCutTarget(old.cut, sub(p, old.startPoint));
-        patch(
-          old.cut.bone === "femur" ? { fTarget: target } : { tTarget: target },
-        );
-      } else if (old.center && old.startPoint) {
-        patch({ points: moveCoronalLineCenter(old.center, sub(p, old.startPoint), live) });
-      } else if (old.key) {
-        setCases((previous) => ({
-          ...previous,
-          [mode]: copyPoint(previous[mode]!, old.key!, p),
-        }));
-      }
-      setConfirmed(false);
+      // Pointer events can arrive faster than the display refresh rate.
+      // All moves use the absolute displacement from the drag start.
+      queueDragFrame(() => {
+        setCases((previous) => {
+          const current = previous[old.mode];
+          if (!current || current.imageId !== old.imageId || current.cropId !== old.cropId) return previous;
+          let next = current;
+          if (old.cut && old.startPoint) {
+            const target = moveCoronalCutTarget(old.cut, sub(p, old.startPoint));
+            next = { ...current, [old.cut.bone === "femur" ? "fTarget" : "tTarget"]: target };
+          } else if (old.center && old.startPoint) {
+            next = { ...current, points: moveCoronalLineCenter(old.center, sub(p, old.startPoint), current) };
+          } else if (old.key) {
+            next = copyPoint(current, old.key, p);
+          }
+          return next === current ? previous : { ...previous, [old.mode]: next };
+        });
+        setConfirmed(false);
+      });
     }
     event.preventDefault();
     event.stopPropagation();
@@ -453,6 +511,8 @@ export function useCoronalPlanner(
   }
   return {
     opened,
+    tab,
+    changeTab,
     mode,
     cases,
     current,
