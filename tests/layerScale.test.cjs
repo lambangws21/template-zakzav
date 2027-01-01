@@ -52,3 +52,31 @@ test("an existing layer outside scale limits can move toward the allowed range",
   assert.equal(resized.displayWidth, 436.5);
   assert.equal(resized.displayHeight, 19.4);
 });
+
+test("thin rotated hatch is easy to grab at low zoom without expanding a bone to its entire bounding box",()=>{
+  const {isLayerMoveTarget,getLayerControlPoints}=loadXrayModule("layerUtils",{"./geometryUtils":loadXrayModule("geometryUtils")});
+  const layer={centerX:0,centerY:50,rotation:90,displayWidth:160,displayHeight:4};
+  assert.equal(isLayerMoveTarget({x:16,y:90},layer,.5,{thin:true}),true);
+  assert.equal(isLayerMoveTarget({x:16,y:90},layer,.5),false);
+  assert.equal(isLayerMoveTarget({x:80,y:50},layer,.5,{thin:true}),false);
+  const rotate=getLayerControlPoints(layer,80).find(point=>point.key==="rotate");
+  assert.ok(Math.hypot(rotate.x-layer.centerX,rotate.y-layer.centerY)>=80);
+});
+
+test("repeated coordinate-only layer updates preserve group selection references", () => {
+  const {reconcileLayerSelection}=loadXrayModule("layerUtils",{"./geometryUtils":loadXrayModule("geometryUtils")});
+  const extras=[2,3];
+  for(let frame=0;frame<200;frame++){
+    const layers=[{id:1,centerX:frame,rotation:frame},{id:2,centerX:frame+10},{id:3,centerY:frame}];
+    const selection=reconcileLayerSelection(new Set(layers.map(layer=>layer.id)),1,extras);
+    assert.equal(selection.primaryId,1);
+    assert.equal(selection.extraIds,extras);
+  }
+  const removed=reconcileLayerSelection(new Set([1,3]),1,extras);
+  assert.equal(removed.primaryId,1);
+  assert.equal(removed.extraIds.length,1);
+  assert.equal(removed.extraIds[0],3);
+  const removedPrimary=reconcileLayerSelection(new Set([2,3]),1,extras);
+  assert.equal(removedPrimary.primaryId,null);
+  assert.equal(removedPrimary.extraIds.length,0);
+});

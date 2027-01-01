@@ -225,6 +225,42 @@ export function buildFreeCutLayerFromPoints({
   };
 }
 
+export function isPlannerRealCutLayer(layer) {
+  return typeof layer?.alignmentSimulation === "string" && layer.alignmentSimulation.startsWith("tka-real-cut-");
+}
+
+/** Create two independent native Real Cut layers, registered to the original image. */
+export function buildPlannerRealCutLayers({
+  sourceImage, sourceOffsetX = 0, sourceOffsetY = 0, geometry, placement, firstId, token,
+}) {
+  const layers = [];
+  for (const [index,bone] of ["femur","tibia"].entries()) {
+    const layer = buildFreeCutLayerFromPoints({
+      sourceImage, sourceOffsetX, sourceOffsetY, polygonPoints:geometry[bone],
+      layerId:firstId+index,
+      name:bone === "femur" ? "Real Cut · Femur" : "Real Cut · Tibia",
+      maskFeatherPx:0,
+    });
+    if (!layer?.imageSrc) return null;
+    const center = bone === "tibia"
+      ? placement.move({x:layer.centerX,y:layer.centerY})
+      : {x:layer.centerX,y:layer.centerY};
+    layers.push({
+      ...layer,
+      centerX:center.x,
+      centerY:center.y,
+      rotation:bone === "tibia" ? placement.rotation : 0,
+      cutMode:"real",
+      sourceCutoutPolygon:geometry.rectangle.map(point=>({...point})),
+      alignmentSimulation:token,
+      lockScale:true,
+      lockRotation:false,
+      groupId:null,
+    });
+  }
+  return layers;
+}
+
 export function buildFreeCutLayerFromLayerPoints({
   sourceLayer,
   sourceImage,

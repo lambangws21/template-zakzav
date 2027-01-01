@@ -1,10 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import PlanningCupControls from "./PlanningCupControls";
-import PlanningThaOrientation from "./PlanningThaOrientation";
-import PlanningThaRom from "./PlanningThaRom";
-import PlanningStemOrientation from "./PlanningStemOrientation";
+import ResectionLayerDragButton from "./ResectionLayerDragButton";
+import { BoneCuttingIcon, ResectionHatchIcon } from "@/components/coronalPlanner/CoronalPlannerLauncher";
 import { leftCupPreset } from "@/lib/leftCupPreset";
 import { getCatalogComponentSizes } from "@/lib/preOpSizing.mjs";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -77,6 +75,10 @@ import {
   getCompletedPlanningSteps,
   resolvePlanningRows,
   measurementPresentation,
+  selectPlanningLogRows,
+  planningMeasurementName,
+  matchesPlanningMeasurement,
+  isPlanningMeasurementSelected,
 } from "@/lib/planningWorkspace";
 import { isImplantLibraryItemVisible } from "@/lib/digitalTemplating/implantLibrary";
 import { HIP_LEGEND_ITEMS } from "@/lib/xray/pelvicAnalysis";
@@ -212,6 +214,12 @@ function getCupType(item) {
   return signature.includes("bipolar") ? "Bipolar" : "THR";
 }
 
+const PlanningCupControls = dynamic(() => import("./PlanningCupControls"), { ssr: false });
+const PlanningThaOrientation = dynamic(() => import("./PlanningThaOrientation"), { ssr: false });
+const PlanningTkaModelControls = dynamic(() => import("./PlanningTkaModelControls"), { ssr: false });
+const PlanningThaRom = dynamic(() => import("./PlanningThaRom"), { ssr: false });
+const PlanningStemOrientation = dynamic(() => import("./PlanningStemOrientation"), { ssr: false });
+const PlanningTkaModelDialog = dynamic(() => import("./PlanningTkaModelDialog"), { ssr: false });
 const WorkspaceCupSettings = dynamic(() => import("@/components/zakzav-cup/WorkspaceCupSettings"), { ssr: false });
 const WorkspaceThaSettings = dynamic(() => import("@/components/zakzav-cup/WorkspaceThaSettings"), { ssr: false });
 
@@ -397,6 +405,12 @@ export default function PlanningWorkspace({
   enabled,
   navigationRequest,
   children,
+  bonePanel,
+  openBone,
+  openCoronal,
+  coronalActive = false,
+  coronalPanel,
+  coronalSummary,
   procedure,
   onProcedure,
   reference,
@@ -433,6 +447,9 @@ export default function PlanningWorkspace({
   onUpdateLayer,
   onDuplicateLayer,
   onMoveLayer,
+  onDragResectionLayer,
+  individualLayerId,
+  onIsolateLayer,
   annotations,
   guides,
   note,
@@ -505,6 +522,7 @@ export default function PlanningWorkspace({
     setFocus(false);
     if (window.matchMedia("(max-width: 1199px)").matches) setSheet("log");
   }, [navigationRequest]);
+  const [showAllMeasurements, setShowAllMeasurements] = useState(false);
   const [measurementSearch, setMeasurementSearch] = useState("");
   const [measurementSearchOpen, setMeasurementSearchOpen] = useState(false);
   const searchVisible = measurementSearchOpen || Boolean(measurementSearch.trim());
@@ -531,6 +549,7 @@ export default function PlanningWorkspace({
   const [moreOpen, setMoreOpen] = useState(false);
   const [implantBrowserOpen, setImplantBrowserOpen] = useState(false);
   const [cupSettings, setCupSettings] = useState(null);
+  const [tkaModelDialog, setTkaModelDialog] = useState(null);
   const [thaSettingsOpen, setThaSettingsOpen] = useState(false);
   const [thaCupId, setThaCupId] = useState(null);
   const [cupSettingsError, setCupSettingsError] = useState("");
@@ -545,6 +564,8 @@ export default function PlanningWorkspace({
   const splitGuideDragRef = useRef(null);
   const sheetRef = useRef(null);
   const objectEditorDragRef = useRef(null);
+  const primaryWizardRef = useRef(null);
+  const resectionListDragging = useRef(false);
   const previousAnalysisRef = useRef({ procedure, signature: "" });
   useEffect(() => {
     setObjectEditorPosition(null);
@@ -590,10 +611,9 @@ export default function PlanningWorkspace({
         previewSrc: item.previewSrc || null,
         clinical: false,
       }));
+    const measurementById = new Map(measurements.map((item) => [item.id, item]));
     return [...clinicalRows, ...supplementalRows].map((row) => {
-      const sourceMeasurement = measurements.find(
-        (item) => item.id === row.sourceId,
-      );
+      const sourceMeasurement = measurementById.get(row.sourceId);
       return {
         ...row,
         ...measurementPresentation(sourceMeasurement),
@@ -604,9 +624,15 @@ export default function PlanningWorkspace({
       };
     });
   }, [measurements, rows]);
-  const filteredMeasurementRows = displayedMeasurementRows.filter((row) =>
-    `${row.key} ${row.name || ""} ${row.detail || ""}`.toLowerCase().includes(measurementSearch.trim().toLowerCase()),
-  );
+  const filteredMeasurementRows = useMemo(() => measurementSearch.trim()
+    ? displayedMeasurementRows.filter((row) => matchesPlanningMeasurement(row, measurementSearch))
+    : displayedMeasurementRows,
+    [displayedMeasurementRows, measurementSearch]);
+  const summaryMeasurementRows = useMemo(() => selectPlanningLogRows(
+    displayedMeasurementRows, procedure, selectedMeasurementId, metricEditor,
+  ), [displayedMeasurementRows, procedure, selectedMeasurementId, metricEditor]);
+  const compactMeasurementLog = !showAllMeasurements && !measurementSearch.trim();
+  const additionalMeasurementCount = displayedMeasurementRows.length - summaryMeasurementRows.length;
   const getPlannedValue = (row) => {
     const planned = alignmentPlan?.plannedMetrics?.[row.key];
     if (procedure === "tka" && Number.isFinite(planned)) return planned;
@@ -622,15 +648,15 @@ export default function PlanningWorkspace({
       ? { label: "On target", tone: "target" }
       : { label: "Review", tone: "review" };
   };
-  const renderMeasurementRow = (row) => {
+  const renderMeasurementRow = (row, compact = false) => {
                     const planningStatus = getPlanningStatus(row);
-                    const displayName = row.name || row.key;
+                    const displayName = planningMeasurementName(row);
                     const planned = getPlannedValue(row);
                     return (
-                      <li key={row.key} className={styles.measurementItem} data-selected={metricEditor === row.key || (row.sourceId != null && row.sourceId === selectedMeasurementId)} data-kind={row.measurementKind}>
+                      <li key={row.key} className={styles.measurementItem} data-selected={metricEditor === row.key || isPlanningMeasurementSelected(row, selectedMeasurementId)} data-kind={row.measurementKind} data-summary={compact === true} data-estimated={row.estimated === true}>
                         <button
                           type="button"
-                          className={`${styles.measurementMain} ${row.previewSrc ? styles.measurementMainWithPreview : ""}`}
+                          className={`${styles.measurementMain} ${row.previewSrc && compact !== true ? styles.measurementMainWithPreview : ""}`}
                           onClick={() => {
                             if (row.sourceId) onSelectMeasurement?.(row.sourceId);
                             if (isCompactLayout && /^(line|angle|circle):/.test(row.sourceId || "")) {
@@ -642,20 +668,20 @@ export default function PlanningWorkspace({
                             setMetricEditor((current) => current === row.key ? null : row.key);
                           }}
                           aria-expanded={metricEditor === row.key}
-                          aria-label={`Edit ${displayName}`}
+                          aria-label={`Edit ${displayName}, ${row.estimated ? "perkiraan " : ""}${formatPlanningValue(row.value, row.unit)}`}
                           title={row.detail}
                         >
                           <span className={styles.measurementItemName}>
                             <i style={{ background: row.color || "var(--pw-accent)" }} aria-hidden="true" />
-                            <strong>{displayName}</strong>
+                            <strong>{displayName}{compact === true && row.estimated ? <small className={styles.estimatedLabel}>Perkiraan</small> : null}</strong>
                           </span>
-                          <b>{formatPlanningValue(row.value, row.unit)}</b>
-                          {row.previewSrc ? (
+                          <b>{row.estimated && compact === true ? "≈ " : ""}{formatPlanningValue(row.value, row.unit)}</b>
+                          {row.previewSrc && compact !== true ? (
                             <span className={styles.measurementPreview} aria-hidden="true">
                               <img src={row.previewSrc} alt="" />
                             </span>
                           ) : null}
-                          <span className={styles.measurementItemMeta}>
+                          {compact !== true && <span className={styles.measurementItemMeta}>
                             {row.sourceKind === "line" && (
                               <em className={styles.measurementModeBadge} data-mode={row.measurementMode || "length"}>
                                 {row.measurementMode === "radius" ? "Radius" : row.measurementMode === "diameter" ? "Diameter" : "Length"}
@@ -667,7 +693,7 @@ export default function PlanningWorkspace({
                             <span className={styles.metricStatus} data-tone={planningStatus.tone}>
                               {row.estimated ? "Estimasi" : planningStatus.label === "Measured" ? "Terukur" : planningStatus.label === "On target" ? "Sesuai target" : "Tinjau"}
                             </span>
-                          </span>
+                          </span>}
                         </button>
                         {(row.sourceLineIds.length > 0 || row.sourceIntersectionKey || row.sourceAngleId || row.sourceHkaId) && (
                           <div className={styles.measurementItemActions}>
@@ -1528,9 +1554,7 @@ export default function PlanningWorkspace({
   const activeMeasurementRow = selectedMeasurementId
     ? displayedMeasurementRows.find(
         (row) =>
-          row.sourceId === selectedMeasurementId ||
-          (selectedMeasurementId.startsWith("hka:") &&
-            row.sourceId?.startsWith(selectedMeasurementId)),
+          isPlanningMeasurementSelected(row, selectedMeasurementId),
       ) || null
     : null;
   const overlapItems = (overlapChoices || []).flatMap((choice) => {
@@ -1571,13 +1595,15 @@ export default function PlanningWorkspace({
       setMetricEditor(null);
       return;
     }
+    const hasImplantControls = Boolean(selectedLayer?.cupConfig || selectedLayer?.tkaModelConfig || activeThaGroup);
     if (isCompactLayout) {
+      if (resectionListDragging.current) { setSheet(null); return; }
       setMetricEditor(activeMeasurementRow?.sourceHkaId != null ? null : activeMeasurementRow?.key ?? null);
       if (hasSelection) {
         setFocus(false);
         setExpanded(false);
-        setSheet((current) => current === "log" && (selectedLayer?.cupConfig || activeThaGroup) ? current : "selection");
-        if (selectedLayer?.cupConfig || activeThaGroup) setLogTab("implants");
+        setSheet((current) => current === "log" && hasImplantControls ? current : "selection");
+        if (hasImplantControls) setLogTab("implants");
       } else {
         setSheet((current) => current === "selection" ? null : current);
       }
@@ -1585,8 +1611,8 @@ export default function PlanningWorkspace({
     }
     setSheet((current) => current === "selection" ? null : current);
     setFocus(false);
-    setLogOpen(!selectedLayer || Boolean(selectedLayer.cupConfig) || Boolean(activeThaGroup));
-    if (selectedLayer?.cupConfig || activeThaGroup) setLogTab("implants");
+    setLogOpen(!selectedLayer || hasImplantControls);
+    if (hasImplantControls) setLogTab("implants");
     // Select on the canvas without opening a blocking editor; the log still offers Edit.
     setMetricEditor(
       selectedLayer || activeMeasurementRow?.sourceHkaId != null || isGroupablePlanningKey(activeMeasurementRow?.sourceId)
@@ -1628,7 +1654,7 @@ export default function PlanningWorkspace({
   const activeAnalysisItem = analysisTools[activeAnalysisIndex] || null;
   const activeAnalysisItemId = activeAnalysisItem?.id || null;
   const activeAnalysisItemComplete = Boolean(activeAnalysisItem?.complete);
-  const guideItem =
+  const guideItem = coronalActive || procedure === "tka" ? null :
     analysisTools.find((item) => item.id === guideItemId) || null;
   const isSplitGuide = Boolean(
     guideItem?.guideView &&
@@ -1683,10 +1709,26 @@ export default function PlanningWorkspace({
       setKneeComponent(getKneeComponent(selectedCatalogItem));
     }
   }, [catalog, procedure, selectedImplantId]);
+  // A knee already planned in Coronal Alignment or Reseksi Tulang does not need
+  // the native guide opened on top; it stays available from the wizard button.
+  const plannedElsewhere = procedure === "tka" && Boolean(session.coronalCases || session.bonePlans);
+  useEffect(() => {
+    if (!enabled || procedure !== "tka" || !hasImage || session.step === 0) {
+      primaryWizardRef.current = null;
+      return;
+    }
+    const key = [imageName, session.side, session.tkaImageMode].join("|");
+    if (coronalActive) primaryWizardRef.current = key;
+    if (session.step !== 1 || !canProceed || coronalActive || bonePanel || activeAnalysisItemComplete || primaryWizardRef.current === key) return;
+    primaryWizardRef.current = key;
+    setSheet(null);
+    setWorkflowOpen(false);
+    openCoronal?.("Titik");
+  }, [enabled, procedure, hasImage, session.step, session.side, session.tkaImageMode, imageName, canProceed, coronalActive, bonePanel, activeAnalysisItemComplete, openCoronal]);
   useEffect(() => {
     const hipGuidePreview = procedure === "hip" && canProceed && session.step === 0;
     if (
-      !enabled ||
+      !enabled || procedure === "tka" || plannedElsewhere ||
       (session.step !== 1 && !hipGuidePreview) ||
       !activeAnalysisItem ||
       activeAnalysisItem.complete ||
@@ -1702,6 +1744,13 @@ export default function PlanningWorkspace({
     setGuideStepIndex(0);
     if (splitGuide) setSheet(null);
   }, [activeAnalysisItem?.id, canProceed, dismissedGuideId, enabled, procedure, session.step]);
+  useEffect(() => {
+    // Coronal Alignment places its own landmarks. Keep the native guide available
+    // from its resume button instead of letting it cover the canvas on close.
+    if (!coronalActive || !activeAnalysisItem || activeAnalysisItem.complete) return;
+    setDismissedGuideId(activeAnalysisItem.id);
+    setGuideItemId(null);
+  }, [coronalActive, activeAnalysisItem?.id, session.step]);
   useEffect(() => {
     // The effect above only auto-opens the guide for items that aren't
     // complete yet — "pelvic" already is by the time "Lanjutkan ke
@@ -1735,13 +1784,13 @@ export default function PlanningWorkspace({
       previous.signature &&
       previous.signature !== analysisSignature;
     previousAnalysisRef.current = { procedure, signature: analysisSignature };
-    if (!enabled || session.step !== 1 || !analysisAdvanced) return;
+    if (!enabled || procedure === "tka" || session.step !== 1 || !analysisAdvanced) return;
     setStepExpanded(true);
     setWorkflowOpen(true);
     const splitGuide = activeAnalysisItemId === "hallux-valgus" ||
       activeAnalysisItem?.guideView === "ap_tka_long_leg" || activeAnalysisItem?.guideView === "ap_tka_knee" ||
       activeAnalysisItem?.guideView === "ap_pelvis_cartoon";
-    if (activeAnalysisItemId && !activeAnalysisItemComplete && dismissedGuideId !== activeAnalysisItemId) {
+    if (!(plannedElsewhere && !guideItemId) && activeAnalysisItemId && !activeAnalysisItemComplete && dismissedGuideId !== activeAnalysisItemId) {
       setGuideItemId(activeAnalysisItemId);
       setGuideMinimized(!splitGuide);
       setGuideVisualOpen(splitGuide);
@@ -1772,7 +1821,7 @@ export default function PlanningWorkspace({
     onSession(next);
     setStepExpanded(true);
     setWorkflowOpen(true);
-    if (procedure !== "foot" && window.matchMedia("(max-width: 1199px)").matches) {
+    if (procedure !== "foot" && procedure !== "tka" && window.matchMedia("(max-width: 1199px)").matches) {
       setSheet("workflow");
     }
   }, [canProceed, enabled, onSession, session]);
@@ -1789,9 +1838,9 @@ export default function PlanningWorkspace({
     if (!initial) return;
     onSession(completePlanningStep({ ...session, initial }, 1, 2));
     setStepExpanded(true);
-    setWorkflowOpen(true);
+    if (!coronalActive) setWorkflowOpen(true);
     setGuideItemId(null);
-    if (window.matchMedia("(max-width: 1199px)").matches) setSheet("workflow");
+    if (!coronalActive && window.matchMedia("(max-width: 1199px)").matches) setSheet("workflow");
   }, [
     requiredAnalysisDoneCount,
     requiredAnalysisTools.length,
@@ -1870,7 +1919,18 @@ export default function PlanningWorkspace({
     onSelectImplant(itemId);
     onSelectLayer?.(null);
   };
+  const openPrimaryCoronal = (tab = "Titik") => {
+    setSheet(null);
+    setWorkflowOpen(false);
+    setGuideItemId(null);
+    setDismissedGuideId(null);
+    openCoronal?.(tab);
+  };
   const startAnalysisTool = (item) => {
+    if (procedure === "tka") {
+      openPrimaryCoronal();
+      return true;
+    }
     if (!item) return false;
     return runCalibrated(() => {
       if (session.step !== 1) onSession({ ...session, step: 1 });
@@ -1895,6 +1955,7 @@ export default function PlanningWorkspace({
     });
   };
   const openAnalysisGuide = (item) => {
+    if (procedure === "tka") return openPrimaryCoronal();
     if (!item) return;
     if (!item.active) {
       startAnalysisTool(item);
@@ -1912,6 +1973,7 @@ export default function PlanningWorkspace({
     setGuideItemId(null);
   };
   const resumeAnalysisGuide = () => {
+    if (procedure === "tka") return openPrimaryCoronal();
     if (!resumeGuideItem) return;
     if (!dismissedGuideItem) {
       openAnalysisGuide(resumeGuideItem);
@@ -2009,10 +2071,11 @@ export default function PlanningWorkspace({
         <p className={styles.empty}>Belum ada implant atau potongan.</p>
       ) : (
         [
-          ["implant", "Implant"],
+          ["hatch", "Arsiran reseksi"],
           ["crop", "Potongan"],
+          ["implant", "Implant"],
         ].map(([kind, label]) => {
-          const items = layers.filter((layer) => (layer.kind === "crop" ? "crop" : "implant") === kind);
+          const items = layers.filter((layer) => layer.kind === kind);
           if (!items.length) return null;
 
           const groupsByLayer = new Map();
@@ -2037,14 +2100,14 @@ export default function PlanningWorkspace({
                 if (isCompactLayout) {
                   onSelectLayer(layer.id);
                   setExpanded(false);
-                  const hasThaControls = layer.cupConfig || thaGroups.some((group) => group.memberIds.includes(layer.id));
-                  setSheet((current) => current === "log" && hasThaControls ? current : "selection");
+                  const hasImplantControls = layer.cupConfig || layer.tkaModelConfig || thaGroups.some((group) => group.memberIds.includes(layer.id));
+                  setSheet((current) => current === "log" && hasImplantControls ? current : "selection");
                 } else {
                   activate(() => onSelectLayer(layer.id));
                 }
               }}
             >
-              <span>{layer.name}</span>
+              <span>{layer.kind === "hatch" && <ResectionHatchIcon size={16}/>} {layer.name}</span>
               <small>
                 {layer.size} / {layer.rotation}
                 {layer.rotationLocked ? " / Sudut locked" : ""}
@@ -2064,18 +2127,19 @@ export default function PlanningWorkspace({
             {kind === "implant" && !groupsByLayer.has(layer.id) && (
               <Action
                 icon={Replace}
-                title={`Ganti layer ${layer.name}`}
-                aria-label={`Ganti layer ${layer.name}`}
+                title={layer.tkaModelConfig ? `Ganti implan ${layer.name}` : `Ganti layer ${layer.name}`}
+                aria-label={layer.tkaModelConfig ? `Ganti implan ${layer.name}` : `Ganti layer ${layer.name}`}
                 className={styles.replaceLayerAction}
-                disabled={!hasImage || !calibrated || !actions.implantLibrary}
+                disabled={!hasImage || !calibrated || (layer.tkaModelConfig ? actions.tkaModelBusy : !actions.implantLibrary)}
                 onClick={() =>
                   activate(() => {
                     onSelectLayer(layer.id);
-                    actions.implantLibrary?.();
+                    if (layer.tkaModelConfig) setTkaModelDialog({ layer });
+                    else actions.implantLibrary?.();
                   })
                 }
               >
-                <span>Ganti layer</span>
+                <span>{layer.tkaModelConfig ? "Ganti implan" : "Ganti layer"}</span>
               </Action>
             )}
             {layer.id === selectedLayerId && <div className={styles.layerStackActions} aria-label={`Urutan ${layer.name}`}>
@@ -2110,7 +2174,60 @@ export default function PlanningWorkspace({
     </div>
   );
 
+  const showResectionAdjust = id => {
+    onSelectLayer?.(id);
+    if (isCompactLayout) {
+      setExpanded(false);
+      setSheet("selection");
+    } else {
+      setRightPanelCollapsed(false);
+      setLogOpen(false);
+    }
+  };
+  const dragFromResectionList = (id,phase,event)=>{
+    if(phase==="start") {
+      resectionListDragging.current=true;
+      setSheet(null);
+    }
+    const accepted=onDragResectionLayer?.(id,phase,event);
+    if(!accepted||phase==="end"||phase==="cancel")resectionListDragging.current=false;
+    return accepted;
+  };
+  const resectionLayers = layers.filter(layer => layer.resectionBone);
+  const activeResectionBone = selectedLayer?.resectionBone;
+  const primaryResectionLayers = (
+    <details className={styles.primaryResectionLayers} open>
+      <summary><Layers size={15}/> Layer tulang & arsiran <span>{resectionLayers.filter(layer=>!layer.hidden).length}/{resectionLayers.length}</span></summary>
+      <small className={styles.resectionHint}>Geser ke kanvas · klik 2× untuk individual</small>
+      {["femur", "tibia", "combined"].map(bone => {
+        const items = resectionLayers.filter(layer => layer.resectionBone === bone);
+        if (!items.length) return null;
+        return <section key={bone} data-bone={bone} data-related={activeResectionBone === bone}>
+          <strong>{bone === "femur" ? "Femur" : bone === "tibia" ? "Tibia" : "Gabungan"}</strong>
+          {items.sort((a,b) => Number(a.kind === "hatch") - Number(b.kind === "hatch")).map(layer => (
+            <div key={layer.id} className={styles.primaryResectionRow} data-selected={selectedLayerId === layer.id} data-hidden={layer.hidden||undefined}>
+              <ResectionLayerDragButton layer={layer} className={styles.resectionDragButton}
+                selected={selectedLayerId===layer.id} onSelect={showResectionAdjust} onDrag={dragFromResectionList} onIsolate={onIsolateLayer}>
+                {layer.kind === "hatch" ? <ResectionHatchIcon size={16}/> : <Bone size={15}/>}
+                <span>{layer.kind === "hatch" ? "Arsiran" : "Real Cut"}
+                  {individualLayerId===layer.id ? <small className={styles.resectionIndividual}>Individual</small> : layer.groupId ? <small className={styles.resectionIndividual}>Grup</small> : null}
+                  {items.filter(item=>item.kind===layer.kind).length>1&&layer.resectionScope&&<small className={styles.resectionScope}>{layer.resectionScope.startsWith("left")?"Kiri":"Kanan"} · {layer.resectionScope.endsWith("-ap")?"AP":"Long Leg"}</small>}
+                </span>
+                <Move className={styles.resectionDragGrip} size={16} aria-hidden="true"/>
+              </ResectionLayerDragButton>
+              <Action icon={layer.hidden ? EyeOff : Eye} aria-label={(layer.hidden ? "Tampilkan " : "Sembunyikan ") + layer.name}
+                onClick={() => onUpdateLayer(layer.id, {hidden: !layer.hidden})}/>
+            </div>
+          ))}
+        </section>;
+      })}
+    </details>
+  );
   const implantList = renderImplantList();
+  const layerSection = <div className={styles.layerSection}>
+    <div className={styles.sectionHeading}><strong>Layer</strong><span>{layers.length}</span></div>
+    {implantList}
+  </div>;
 
   const tkaModeSelector = procedure === "tka" && (
     <div className={styles.tkaImageMode} role="group" aria-label="Jenis foto TKA">
@@ -2282,7 +2399,7 @@ export default function PlanningWorkspace({
                       <div className={styles.analysisHeading}>
                         <span>
                           {procedure === "tka"
-                            ? "Knee Axis Analysis"
+                            ? "Coronal Alignment"
                             : procedure === "foot"
                               ? "Hallux Angle Analysis"
                               : "Pelvic Analysis"}
@@ -2340,7 +2457,7 @@ export default function PlanningWorkspace({
                                   <ArrowRight size={14} />
                                 )}
                               </button>
-                              {current &&
+                              {procedure !== "tka" && current &&
                                 itemGuideSteps.length > 0 && (
                                   <div className={styles.inlineLandmarkWizard}>
                                     <div className={styles.inlineWizardStatus}>
@@ -2459,15 +2576,8 @@ export default function PlanningWorkspace({
                           );
                         })}
                       </ol>
-                      {procedure === "tka" && <Action icon={Scissors} disabled={!alignmentPlan}
-                        onClick={() => {
-                          setGuideItemId(null);
-                          setResectionExpanded(true);
-                          setWorkflowOpen(false);
-                          setSheet(null);
-                        }}>
-                        {session.tkaImageMode === "ap" ? "Potongan AP Knee" : "Potongan Long Leg"}
-                      </Action>}
+                      {procedure === "tka" && <Action icon={Scissors} disabled={!hasImage || !session.side}
+                        onClick={() => openPrimaryCoronal("Simulasi")}>Rencana potongan</Action>}
                       <div className={styles.analysisBypass}>
                         <span>
                           Analysis bersifat opsional untuk templating cepat.
@@ -2502,62 +2612,16 @@ export default function PlanningWorkspace({
                       {procedure === "tka" && (
                         <section className={styles.tkaPlanSummary}>
                           <header>
-                            <span>TKA planning snapshot</span>
-                            <strong>
-                              {alignmentPlan
-                                ? `mTFA ${alignmentPlan.jla.cpakHKA.toFixed(1)}°`
-                                : "Landmark belum lengkap"}
-                            </strong>
+                            <span>Coronal Alignment</span>
+                            <strong>{coronalSummary?.progress.complete ? "Landmark lengkap" : "Landmark belum lengkap"}</strong>
                           </header>
-                          {alignmentPlan ? (
-                            <>
-                              <div className={styles.tkaCutGrid}>
-                                <div>
-                                  <span>Distal femur</span>
-                                  <strong>
-                                    M {alignmentPlan.femoral.medialMm.toFixed(1)} · L{" "}
-                                    {alignmentPlan.femoral.lateralMm.toFixed(1)} mm
-                                  </strong>
-                                </div>
-                                <div>
-                                  <span>Proximal tibia</span>
-                                  <strong>
-                                    M {alignmentPlan.tibial.medialMm.toFixed(1)} · L{" "}
-                                    {alignmentPlan.tibial.lateralMm.toFixed(1)} mm
-                                  </strong>
-                                </div>
-                              </div>
-                              <Action
-                                icon={Move}
-                                onClick={() => { onEditAlignmentLines?.(); setResectionExpanded(false); }}
-                              >
-                                Atur garis cut
-                              </Action>
-                              <Action
-                                icon={Layers}
-                                className={styles.tkaCutPreviewAction}
-                                disabled={alignmentCutInvalid || alignmentPreviewBusy}
-                                onClick={() => {
-                                  onCreateAlignmentPreview?.();
-                                  setResectionExpanded(false);
-                                }}
-                              >
-                                Preview potongan femur & tibia
-                              </Action>
-                              <small className={styles.tkaPreviewHint}>
-                                {alignmentCutInvalid ? "Garis cut tidak valid. Atur kembali kedua ujung garis." :
-                                <>
-                                Membuat fragmen simulasi yang dapat dipindah untuk
-                                memeriksa alignment sebelum implant dipasang.
-                                </>}
-                              </small>
-                            </>
-                          ) : (
-                            <p>
-                              Lengkapi Mechanical Axis dan Kine Line untuk
-                              menghitung mTFA serta panjang resection.
-                            </p>
-                          )}
+                          <div className={styles.tkaCutGrid}>
+                            {coronalSummary?.metrics.filter(row => ["aLDFA", "aMPTA", "mFCL", "lFCL", "mTCL", "lTCL"].includes(row.metric)).map(row => (
+                              <div key={row.metric}><span>{row.label}</span><strong>{row.value.toFixed(1)} {row.unit === "deg" ? "°" : row.unit}</strong></div>
+                            ))}
+                          </div>
+                          <Action icon={Scissors} onClick={() => openPrimaryCoronal("Simulasi")}>Rencana potongan</Action>
+                          <Action icon={BoneCuttingIcon} onClick={openBone}>Reseksi Tulang</Action>
                         </section>
                       )}
                       <Action
@@ -2920,9 +2984,13 @@ export default function PlanningWorkspace({
         >
           {logTab === "measurements" && (
             <>
-              <div className={styles.sectionHeading}>
-                <strong>Measurements</strong>
-                <span>{displayedMeasurementRows.length} terukur</span>
+              <div className={styles.measurementLogHeader}>
+                <strong>{compactMeasurementLog ? "Pengukuran inti" : "Pengukuran"}</strong>
+                {displayedMeasurementRows.length > 0 && !measurementSearch.trim() && (additionalMeasurementCount > 0 || showAllMeasurements) && (
+                  <button type="button" aria-pressed={showAllMeasurements} onClick={() => setShowAllMeasurements((current) => !current)}>
+                    {showAllMeasurements ? "Ringkas" : `Semua (+${additionalMeasurementCount})`}
+                  </button>
+                )}
               </div>
               {(!isCompactLayout || searchVisible) && (
                 <label className={styles.logSearch}>
@@ -2943,6 +3011,12 @@ export default function PlanningWorkspace({
                 aria-label="Measurement values"
                 tabIndex={0}
               >
+                {compactMeasurementLog ? (
+                  <ul className={styles.measurementList}>
+                    {summaryMeasurementRows.map((row) => renderMeasurementRow(row, true))}
+                    {!summaryMeasurementRows.length && <li className={styles.logEmpty}>Belum ada hasil pengukuran.</li>}
+                  </ul>
+                ) : <>
                 {filteredMeasurementRows.length > 0 && (
                   <div className={styles.measurementTableHead} aria-hidden="true">
                     <span>Pengukuran</span><span>Nilai</span><span>Tipe</span>
@@ -2957,7 +3031,7 @@ export default function PlanningWorkspace({
                   const interlineRows = grouped.filter((row) => row.measurementKind === "interline");
                   const directRows = grouped.filter((row) => row.measurementKind !== "interline");
                   return (
-                    <details key={group} className={styles.measurementGroup} data-landmark={group} open={measurementSearch.trim() ? true : undefined}>
+                    <details key={group} className={styles.measurementGroup} data-landmark={group} open={showAllMeasurements || Boolean(measurementSearch.trim())}>
                       <summary>
                         <span className={styles.measurementGroupLabel}>
                           Landmark {groupLabel} <span>{grouped.length}</span>
@@ -2978,26 +3052,27 @@ export default function PlanningWorkspace({
                           />
                         )}
                       </summary>
-                      <ul className={styles.measurementList}>{directRows.map(renderMeasurementRow)}</ul>
+                      <ul className={styles.measurementList}>{directRows.map((row) => renderMeasurementRow(row))}</ul>
                       {interlineRows.length > 0 && (
-                        <details className={styles.measurementGroup} data-landmark="interline">
+                        <details className={styles.measurementGroup} data-landmark="interline" open={showAllMeasurements || Boolean(measurementSearch.trim())}>
                           <summary>
                             <span className={styles.measurementGroupLabel}>
                               Interline <span>{interlineRows.length}</span>
                             </span>
                           </summary>
-                          <ul className={styles.measurementList}>{interlineRows.map(renderMeasurementRow)}</ul>
+                          <ul className={styles.measurementList}>{interlineRows.map((row) => renderMeasurementRow(row))}</ul>
                         </details>
                       )}
                     </details>
                   );
                 })}
                 <ul className={styles.measurementList}>
-                  {filteredMeasurementRows.filter((row) => !row.landmarkGroup).map(renderMeasurementRow)}
+                  {filteredMeasurementRows.filter((row) => !row.landmarkGroup).map((row) => renderMeasurementRow(row))}
                   {filteredMeasurementRows.length === 0 && (
-                    <li className={styles.logEmpty}>Belum ada hasil pengukuran.</li>
+                    <li className={styles.logEmpty}>{measurementSearch.trim() ? "Pengukuran tidak ditemukan." : "Belum ada hasil pengukuran."}</li>
                   )}
                 </ul>
+                </>}
               </div>
               {metricEditor && (!isCompactLayout || metricEditor !== activeMeasurementRow?.key) && renderMetricEditorFor(metricEditor)}
               {!session.initial && (
@@ -3039,6 +3114,9 @@ export default function PlanningWorkspace({
             <section className={styles.logSection}>
               <h2>Selected Implants & Fragments</h2>
               {activeCupControls}
+              {procedure === "tka" && selectedLayer?.tkaModelConfig && (
+                <PlanningTkaModelControls key={selectedLayer.id} layer={selectedLayer} actions={actions} calibrated={calibrated} />
+              )}
               {thaOrientation}
               {showThaRom && <PlanningThaRom key={`tha-rom-${activeThaGroup.id}`} group={activeThaGroup} />}
               {selectedLayer?.cupConfig && procedure === "hip" && !activeThaGroup && (
@@ -3279,12 +3357,12 @@ export default function PlanningWorkspace({
         </button>
         <button
           type="button"
-          onClick={() => runCalibrated(() => openWorkflow(1))}
+          onClick={() => procedure === "tka" ? openPrimaryCoronal() : runCalibrated(() => openWorkflow(1))}
         >
           <Target size={16} />
-          Alur landmark
+          {procedure === "tka" ? "Coronal Alignment" : "Alur landmark"}
         </button>
-        <button
+        {procedure !== "tka" && <button
           type="button"
           disabled={!analysisTools.some((item) => item.id === "hka")}
           onClick={() =>
@@ -3293,7 +3371,7 @@ export default function PlanningWorkspace({
         >
           <Target size={16} />
           HKA
-        </button>
+        </button>}
         <button type="button" onClick={() => activate(actions.tkaApproach)}>
           <Bone size={16} />
           Approach TKA
@@ -3457,7 +3535,7 @@ export default function PlanningWorkspace({
   const componentPlan = session[planKey] || {};
   const updateComponentPlan = (patch) => onSession({ ...session, [planKey]: { ...componentPlan, ...patch } });
   const panelMetricKeys = isKneePlan
-    ? ["mTFA", "aHKA", "mLDFA", "mMPTA", "JLCA", "MAD"]
+    ? (session.tkaImageMode === "ap" ? ["aLDFA", "aMPTA", "aTFA", "VCA", "JLCA"] : ["HKA", "mLDFA", "mMPTA", "VCA", "JLCA"])
     : ["LLD", "FO R", "FO L", "AO R", "AO L"];
   const panelMetrics = panelMetricKeys.map((key) => rows.find((row) => row.key === key)).filter(Boolean);
   const componentFields = isKneePlan
@@ -3680,7 +3758,7 @@ export default function PlanningWorkspace({
         <Action icon={ArrowDown} title="Turun satu layer" aria-label="Layer aktif: turun satu layer" onClick={() => onMoveLayer?.(selectedLayer.id, "down")} />
         <Action icon={ChevronsDown} title="Paling belakang" aria-label="Layer aktif: paling belakang" onClick={() => onMoveLayer?.(selectedLayer.id, "back")} />
       </div>
-      <strong className={styles.selectionSectionTitle}>Transformasi</strong>
+      <strong className={styles.selectionSectionTitle}>Transformasi {selectedLayer.groupId && <small className={styles.resectionIndividual}>{individualLayerId===selectedLayer.id?"Individual":"Grup"}</small>}</strong>
       <label>
         Rotation{" "}
         <span>
@@ -4009,8 +4087,8 @@ export default function PlanningWorkspace({
           {accountControl}
         </div>
       </div>
-      <div className={styles.body} data-right-panel={rightPanelCollapsed ? "collapsed" : rightPanelWide ? "wide" : "normal"}>
-        <nav className={styles.toolRail} aria-label="Canvas tools">
+      <div className={styles.body} data-coronal={coronalActive || undefined} data-right-panel={rightPanelCollapsed ? "collapsed" : rightPanelWide ? "wide" : "normal"}>
+        <nav className={styles.toolRail} aria-label="Canvas tools" hidden={coronalActive}>
           {quickTools.map(({ id, label, icon: Icon }) => {
             const item = toolById(id);
             return (
@@ -4046,8 +4124,21 @@ export default function PlanningWorkspace({
             <span>More</span>
           </button>
         </nav>
-        <div className={styles.canvas} data-procedure={procedure} data-landmark-open={Boolean(guideItem)}>
-          {procedure === "tka" && (canProceed || !hasImage) && <div className={styles.canvasImageMode}>{tkaModeSelector}</div>}
+        <div className={styles.canvas} data-procedure={procedure} data-coronal={coronalActive || undefined} data-landmark-open={Boolean(guideItem)}>
+          {!coronalActive && procedure === "tka" && (canProceed || !hasImage) && <div className={styles.canvasImageMode}>{tkaModeSelector}</div>}
+          {bonePanel}
+          {!coronalActive && procedure === "tka" && hasImage && !guideItem && !bonePanel && (
+            <div className={styles.canvasTka3DAction}>
+              <Action icon={Ruler} onClick={() => openPrimaryCoronal()} disabled={!session.side}>Coronal Alignment</Action>
+              {canProceed && <Action icon={BoneCuttingIcon} onClick={openBone}>Reseksi Tulang</Action>}
+              <Action icon={selectedLayer?.tkaModelConfig ? Settings2 : Plus}
+                onClick={() => setTkaModelDialog({ layer: selectedLayer?.tkaModelConfig ? selectedLayer : null })}
+                disabled={!calibrated || actions.tkaModelBusy} title={!calibrated ? "Kalibrasi X-ray terlebih dahulu" : undefined}>
+                {selectedLayer?.tkaModelConfig ? "Atur TKA 3D" : "Tambah TKA 3D"}
+              </Action>
+              {resectionLayers.length > 0 && primaryResectionLayers}
+            </div>
+          )}
           {children}
           {procedure === "hip" && hasImage && !guideItem && (
             <div className={styles.canvasThaToolbar} aria-label="THA di kanvas">
@@ -4077,7 +4168,7 @@ export default function PlanningWorkspace({
               )}
             </div>
           )}
-          {overlapOpen && (
+          {!coronalActive && overlapOpen && (
             <CanvasOverlapPicker
               items={overlapItems}
               selectedKeys={selectedGroupKeys}
@@ -4090,7 +4181,7 @@ export default function PlanningWorkspace({
               onDismiss={onDismissOverlap}
             />
           )}
-          {!guideItem && !overlapOpen && selectedGroupKeys.length > 1 &&
+          {!coronalActive && !guideItem && !overlapOpen && selectedGroupKeys.length > 1 &&
             !(procedure === "hip" && selectedGroupKeys.every((key) => layers.some((layer) =>
               key === `layer:${layer.id}` && (layer.cupConfig || layer.implantLibraryItem?.id?.startsWith("tha-v5-") ||
                 thaGroups.some((group) => group.id === layer.id))))) && (
@@ -4106,7 +4197,7 @@ export default function PlanningWorkspace({
           {procedure !== "tka" && procedure !== "hip" && analysisResultList}
           {(procedure === "tka" || procedure === "foot" || procedure === "hip") &&
             hasImage &&
-            !canProceed &&
+            !canProceed && !bonePanel && !coronalActive &&
             !(calibrationOpen && session.side) && (
             <aside
               className={styles.planningStartCard}
@@ -4189,6 +4280,8 @@ export default function PlanningWorkspace({
                   R · Right
                 </button>
               </div>
+              {procedure === "tka" && <Action icon={BoneCuttingIcon} onClick={openBone}>Reseksi Tulang</Action>}
+              {procedure === "tka" && <Action icon={Ruler} onClick={() => openPrimaryCoronal()} disabled={!hasImage||!session.side}>Coronal Alignment</Action>}
               {session.side && !calibrated && (
                 <Action
                   icon={Ruler}
@@ -4205,8 +4298,8 @@ export default function PlanningWorkspace({
                   : procedure === "hip"
                     ? "Setelah kalibrasi, panduan landmark pelvis terbuka otomatis."
                     : session.tkaImageMode === "ap"
-                      ? "Setelah kalibrasi, tandai shaft dan joint line pada AP."
-                      : "Setelah kalibrasi, panduan Mechanical Axis terbuka otomatis."}
+                      ? "Coronal Alignment memandu titik korteks dan joint line AP Knee."
+                      : "Coronal Alignment memandu korteks, joint line, serta pusat hip, knee, dan ankle."}
               </small>
             </aside>
           )}
@@ -4215,7 +4308,7 @@ export default function PlanningWorkspace({
               {session.side === "left" ? "L" : "R"}
             </span>
           )}
-          {procedure === "tka" && !guideItem && (
+          {!coronalActive && !bonePanel && procedure === "tka" && !guideItem && (
             <div className={styles.tkaCanvasPanels} data-expanded={resectionExpanded}>
             {alignmentPlan && (
             <aside
@@ -4491,10 +4584,10 @@ export default function PlanningWorkspace({
             {analysisResultList}
             </div>
           )}
-          {componentPlanPanel && (
+          {!coronalActive && !bonePanel && componentPlanPanel && (
             <div className={styles.planPanelBounds} data-procedure={procedure}>{componentPlanPanel}</div>
           )}
-          {!guideItem && hasImage && resumeGuideItem && (dismissedGuideItem || (session.step === 1 && canProceed && !resumeGuideItem.complete)) && (
+          {procedure !== "tka" && !coronalActive && !bonePanel && !guideItem && hasImage && resumeGuideItem && (dismissedGuideItem || (session.step === 1 && canProceed && !resumeGuideItem.complete)) && (
             <Action
               icon={ListOrdered}
               className={styles.resumeGuideButton}
@@ -4820,7 +4913,7 @@ export default function PlanningWorkspace({
               </div>
             </div>
           )}
-          {canProceed && !guideItem && !displayedMeasurementRows.some((row) => row.measurementKind !== "ruler") && (
+          {procedure !== "tka" && !coronalActive && !bonePanel && canProceed && !guideItem && !displayedMeasurementRows.some((row) => row.measurementKind !== "ruler") && (
             <div className={styles.firstMeasurement}>
               <span>{practiceImage ? "Latihan · " : ""}Langkah 3 · Buat pengukuran pertama</span>
               <Action icon={Ruler} onClick={() => setSheet("tools")}>Buka alat ukur</Action>
@@ -4856,8 +4949,10 @@ export default function PlanningWorkspace({
             </button>
           </div>
         </div>
-        {!isCompactLayout && <aside
+        {coronalActive && <aside className={styles.coronalPanel} aria-label="Panel Coronal Alignment">{coronalPanel}</aside>}
+        {!coronalActive && !isCompactLayout && <aside
           className={styles.inspector}
+          data-procedure={procedure}
           aria-label={logOpen ? "Planning Log" : "Object properties and layers"}
         >
           <div className={styles.rightPanelControls}>
@@ -4906,6 +5001,7 @@ export default function PlanningWorkspace({
                   onClick={() => activate(actions.properties)}
                 />
               </div>
+              {procedure === "tka" && layerSection}
               {hasSelection ? selectionProperties : selectedImplant ? (
                 <div className={styles.inspectorBody}>
                   <div className={styles.implantPreview}>
@@ -4937,13 +5033,7 @@ export default function PlanningWorkspace({
                   <p>Pilih implant atau layer untuk mengedit propertinya.</p>
                 </div>
               )}
-              <div className={styles.layerSection}>
-                <div className={styles.sectionHeading}>
-                  <strong>Layer</strong>
-                  <span>{layers.length}</span>
-                </div>
-                {implantList}
-              </div>
+              {procedure !== "tka" && layerSection}
               <div className={styles.inspectorFooter}>
                 <Action
                   icon={Plus}
@@ -4968,7 +5058,7 @@ export default function PlanningWorkspace({
       <nav
         className={styles.mobileNav}
         aria-label="Alat kanvas ponsel"
-        hidden={Boolean(implantBrowserOpen || exportOpen)}
+        hidden={Boolean(implantBrowserOpen || exportOpen || coronalActive)}
       >
         {quickTools.slice(0, 2).map(({ id, icon: Icon }) => {
           const item = toolById(id);
@@ -5548,6 +5638,10 @@ export default function PlanningWorkspace({
           }}
           onClose={() => { setThaSettingsOpen(false); setThaCupId(null); }}
         />
+      )}
+      {tkaModelDialog && (
+        <PlanningTkaModelDialog layer={tkaModelDialog.layer} side={session.side}
+          onApply={actions.applyTkaModel} onClose={() => setTkaModelDialog(null)} />
       )}
       {cupSettings && (
         <WorkspaceCupSettings

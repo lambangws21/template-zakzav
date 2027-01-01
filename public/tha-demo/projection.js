@@ -32,13 +32,28 @@ export function parseGLB(raw, url) {
         throw Error('Invalid mesh'); const base = coated ? (url.includes('cup-ha-') ? [.83, .79, .70] : [.52, .57, .62]) : (mat.baseColorFactor?.slice(0, 3) || [.95, .93, .86]); const colors = p.attributes.COLOR_0 !== undefined ? acc(p.attributes.COLOR_0) : undefined; return { pos, norm, idx, coated, base, colors }; }));
 }
 const cache = new Map();
-export function loadModel(url) { let p = cache.get(url); if (!p) {
-    p = fetch(url).then(r => { if (!r.ok)
-        throw Error(`GLB ${r.status}: ${url}`); return r.arrayBuffer(); }).then(b => parseGLB(b, url)).catch(e => { cache.delete(url); throw e; });
-    cache.set(url, p);
+export function loadModel(url) {
+    const cached = cache.get(url);
+    if (cached) {
+        // Keep recently used implant sizes resident while browsing other sizes.
+        cache.delete(url);
+        cache.set(url, cached);
+        return cached;
+    }
+    const pending = fetch(url).then(response => {
+        if (!response.ok)
+            throw Error(`GLB ${response.status}: ${url}`);
+        return response.arrayBuffer();
+    }).then(buffer => parseGLB(buffer, url)).catch(error => {
+        if (cache.get(url) === pending)
+            cache.delete(url);
+        throw error;
+    });
+    cache.set(url, pending);
     if (cache.size > 12)
         cache.delete(cache.keys().next().value);
-} return p; }
+    return pending;
+}
 const rad = (n) => n * Math.PI / 180;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const mul = (a, b) => a.map((_, i) => a[i % 3] * b[Math.floor(i / 3) * 3] + a[i % 3 + 3] * b[Math.floor(i / 3) * 3 + 1] + a[i % 3 + 6] * b[Math.floor(i / 3) * 3 + 2]);
@@ -121,14 +136,14 @@ export function getFemoralPose(cup, femoral) {
     return { rotation, stemCenter, headCenter };
 }
 
-export function renderCup(canvas, models, c, center, pxPerMm, w, h, femoral = null, screws = []) {
+export function renderCup(canvas, models, c, center, pxPerMm, w, h, femoral = null, screws = [], scene = null) {
     const ctx = canvas.getContext('2d');
     if (!ctx || w < 1 || h < 1)
         return;
     // Crop rendering to a square around cup, not the full viewport. Composite one alpha layer after depth testing.
     const screwExtent = Math.max(0, ...screws.map(({ seatMm, length }) =>
         Math.hypot(...seatMm) * cupMeshScale(c.size) + length + 4));
-    const extent = Math.max(screwExtent, (femoral ? Math.max(c.size + Math.abs(c.explodedMm) + 8, 240 * femoral.scale + Math.hypot(...femoral.offset)) : c.size + Math.abs(c.explodedMm) + 8)) * pxPerMm;
+    const extent = scene ? Math.max(w, h) : Math.max(screwExtent, (femoral ? Math.max(c.size + Math.abs(c.explodedMm) + 8, 240 * femoral.scale + Math.hypot(...femoral.offset)) : c.size + Math.abs(c.explodedMm) + 8)) * pxPerMm;
     const left = Math.max(0, Math.floor(center.x - extent)), top = Math.max(0, Math.floor(center.y - extent)), right = Math.min(w, Math.ceil(center.x + extent)), bottom = Math.min(h, Math.ceil(center.y + extent));
     const d = Math.min(1, 1100 / w, 850 / h);
     const W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d));
@@ -184,7 +199,8 @@ export function renderCup(canvas, models, c, center, pxPerMm, w, h, femoral = nu
             }
         }
     }
-    if (!femoral || femoral.showCup) {
+    if (scene) for (const part of scene) draw(part.model, part.rotation, part.offset);
+    if (!scene && (!femoral || femoral.showCup)) {
         const shell = cupShellOrientation(c, m, screws);
         draw(models[0], shell, [0, 0, 0], cupMeshScale(c.size));
         for (const { model, axis, seatMm } of screws) {

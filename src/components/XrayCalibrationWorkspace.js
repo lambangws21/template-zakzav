@@ -1,5 +1,9 @@
 "use client";
 
+import BonePanel, { useBonePointer } from "../app/simple/BonePanel";
+import { initialPlan, withResectionReference, withResectionDisplay } from "../lib/hka/boneResection.mjs";
+import { boneOverlay, boneResectionBands } from "../lib/hka/boneOverlay.mjs";
+
 import {
   SOFT_SURFACE_CLASS,
   SOFT_RAISED_CLASS,
@@ -23,7 +27,15 @@ import {
   SLIDE_UP_VARIANTS,
 } from "@/lib/uiTokens";
 import ThemeToggle from "@/components/ThemeToggle";
+import { anatomyColors } from "@/lib/coronalPlanner/geometry";
+import {drawNativeAnatomy, coronalResectionBands, setBoneLayerVisible, boneLayerVisible, hasResectionBand, resectionGuideSpecs, isSavedResectionHatch, planIndividualHatchLayers, createResectionHatchLayer, restoreResectionHatchLayer, resectionBandKey, setResectionHatchVisibility, setResectionCutVisibility} from "@/lib/coronalPlanner/overlay";
+import { measurementLandmarks, restoreCase, matches as matchesCoronalCase, results as coronalResults, coronalLandmarkProgress, coronalWorkflowMetrics } from "@/lib/coronalPlanner/workspace";
+import {KEY_LABEL,KEY_HINT} from "@/lib/coronalPlanner/demo";
 import CoronalPlannerLauncher from "@/components/coronalPlanner/CoronalPlannerLauncher";
+import {useCoronalPlanner} from "@/components/coronalPlanner/CoronalPlanner";
+import CoronalPanel from "@/components/coronalPlanner/CoronalPanel";
+import {drawAlignedImage,drawAlignedOverlay,cutPreview,alignCuts,realCutPolygons} from "@/lib/coronalPlanner/preview";
+import {alignBonePlan,anatomyLocked,bonePlanFromCoronal} from "@/lib/hka/bonePreview.mjs";
 import LayerNameInput from "@/components/LayerNameInput";
 import TkrProblemsDialog from "@/components/digitalTemplating/TkrProblemsDialog";
 import LogoutButton from "@/components/LogoutButton";
@@ -183,6 +195,7 @@ import {
 import { createPlanningSession } from "@/lib/planningWorkspace";
 import useStemOrientationPreview from "@/lib/useStemOrientationPreview";
 import { getSeatedThaAssemblies, getThaAssemblySettings, getThaFemoralItem, renderSeatedThaAssembly, renderThaFemoralPair } from "@/lib/thaFemoral";
+import { normalizeTkaModelConfig, renderTkaModelAssembly, tka3DItemId, tkaModelName, tkaModelOrientationAxes } from "@/lib/tkaModelAssembly";
 import { headSize as nominalThaHeadSize } from "@/lib/cupProjection";
 import { getLeftCupImplant, leftCupPresetItem, normalizeLeftCupConfig, renderLeftCupPreset } from "@/lib/leftCupPreset";
 import { buildPlanningSummary } from "@/lib/planningSummary";
@@ -299,6 +312,8 @@ import {
 import {
   boundPlanningGroupDelta,
   capturePlanningGroup,
+  capturePlanningGroupRotation,
+  rotatePlanningGroupItem,
   listPlanningGroups,
   MAX_PLANNING_GROUP_NAME_LENGTH,
   nextPlanningGroupName,
@@ -336,6 +351,8 @@ import {
 import {
   constrainLineByPreset,
   buildFreeCutLayerFromPoints,
+  buildPlannerRealCutLayers,
+  isPlannerRealCutLayer,
   buildFreeCutLayerFromLayerPoints,
   buildFreeLineLayerFromPoints,
   buildValgusCutGeometry,
@@ -386,6 +403,8 @@ import {
   toLayerShapeLocal,
   imagePointToLayerCanvasPoint,
   getLayerDisplaySize,
+  reconcileLayerSelection,
+  isLayerMoveTarget,
   resizeLayerByFactor,
   isEditableMaskLayer,
   transformLayerLocalPoint,
@@ -1015,6 +1034,8 @@ export default function XrayCalibrationWorkspace({
   const calibrationPanelRef = useRef(null);
   const compareContainerRef = useRef(null);
   const imageCanvasRef = useRef(null);
+  const imagePaintKeyRef = useRef(null);
+  const coronalSplitBuffer = useRef(null);
   const overlayCanvasRef = useRef(null);
   const processedXrayCanvasRef = useRef(null);
   const processedXrayRequestIdRef = useRef(0);
@@ -1040,6 +1061,7 @@ export default function XrayCalibrationWorkspace({
   const objectUrlRef = useRef(null);
   const compareObjectUrlRef = useRef(null);
   const saveDebounceRef = useRef(null);
+  const flushResectionSaveRef = useRef(false);
   const storageWarningRef = useRef(false);
   const skipNextAutosaveRef = useRef(false);
   const restoredRef = useRef(false);
@@ -1343,6 +1365,8 @@ export default function XrayCalibrationWorkspace({
   const [showPresetPicker, setShowPresetPicker] = useState(false);
   const [selectedLineId, setSelectedLineId] = useState(null);
   const [planningMultiSelection, setPlanningMultiSelection] = useState(null);
+  const [individualLayerId, setIndividualLayerId] = useState(null);
+  const individualLayerRef = useRef(null);
   const [planningGroupNames, setPlanningGroupNames] = useState({});
   const [planningOverlapChoices, setPlanningOverlapChoices] = useState(null);
   const [activeIntersectionAngleKey, setActiveIntersectionAngleKey] =
@@ -2342,36 +2366,37 @@ export default function XrayCalibrationWorkspace({
     () => cutLayers.find((layer) => layer.id === selectedCutLayerId) || null,
     [cutLayers, selectedCutLayerId],
   );
+  // Coordinate changes during a drag do not change the available layer IDs.
+  // Reconcile selection only when membership changes, and never schedule a no-op state update.
+  const layerMembershipKey = JSON.stringify(cutLayers.map((layer) => layer.id));
+  const validCutLayerIds = useMemo(() => new Set(JSON.parse(layerMembershipKey)), [layerMembershipKey]);
   useEffect(() => {
-    const validLayerIds = new Set(cutLayers.map((layer) => layer.id));
-    if (selectedCutLayerId !== null && !validLayerIds.has(selectedCutLayerId)) {
-      setSelectedCutLayerId(null);
-      setSelectedCutLayerExtraIds([]);
-      return;
+    const next = reconcileLayerSelection(validCutLayerIds, selectedCutLayerId, selectedCutLayerExtraIds);
+    if (next.primaryId !== selectedCutLayerId) setSelectedCutLayerId(next.primaryId);
+    if (next.extraIds !== selectedCutLayerExtraIds) setSelectedCutLayerExtraIds(next.extraIds);
+  }, [validCutLayerIds, selectedCutLayerId, selectedCutLayerExtraIds]);
+  useEffect(() => {
+    individualLayerRef.current=null;
+    setIndividualLayerId(null);
+  },[image]);
+  useEffect(() => {
+    if(individualLayerRef.current!==null&&individualLayerRef.current!==selectedCutLayerId){
+      individualLayerRef.current=null;
+      setIndividualLayerId(null);
     }
-    setSelectedCutLayerExtraIds((prev) => {
-      if (selectedCutLayerId === null) {
-        return prev.length ? [] : prev;
-      }
-      const next = prev.filter(
-        (layerId) =>
-          layerId !== selectedCutLayerId && validLayerIds.has(layerId),
-      );
-      return next.length === prev.length ? prev : next;
-    });
-  }, [cutLayers, selectedCutLayerId]);
+  },[selectedCutLayerId]);
+
   const selectedCutLayerIds = useMemo(() => {
     if (selectedCutLayerId === null) return [];
-    const validLayerIds = new Set(cutLayers.map((layer) => layer.id));
-    if (!validLayerIds.has(selectedCutLayerId)) return [];
+    if (!validCutLayerIds.has(selectedCutLayerId)) return [];
     return [
       selectedCutLayerId,
       ...selectedCutLayerExtraIds.filter(
         (layerId) =>
-          layerId !== selectedCutLayerId && validLayerIds.has(layerId),
+          layerId !== selectedCutLayerId && validCutLayerIds.has(layerId),
       ),
     ];
-  }, [cutLayers, selectedCutLayerExtraIds, selectedCutLayerId]);
+  }, [validCutLayerIds, selectedCutLayerExtraIds, selectedCutLayerId]);
   const planningObjectCollections = useMemo(() => ({
     line: lines,
     angle: angles,
@@ -2774,7 +2799,7 @@ export default function XrayCalibrationWorkspace({
     (layerId, { includeGroup = false } = {}) => {
       const layer = cutLayers.find((item) => item.id === layerId);
       if (!layer) return [];
-      if (includeGroup && layer.groupId) {
+      if (includeGroup && layer.groupId && individualLayerRef.current !== layerId) {
         return cutLayers
           .filter((item) => item.groupId === layer.groupId)
           .map((item) => item.id);
@@ -2785,6 +2810,10 @@ export default function XrayCalibrationWorkspace({
   );
   const selectSingleLayer = useCallback(
     (layerId, { includeGroup = false } = {}) => {
+      if (individualLayerRef.current !== null && individualLayerRef.current !== layerId) {
+        individualLayerRef.current=null;
+        setIndividualLayerId(null);
+      }
       const layerIds = getRelatedLayerIds(layerId, { includeGroup });
       setSelectedCutLayerId(layerId);
       setSelectedCutLayerExtraIds(layerIds.filter((item) => item !== layerId));
@@ -3358,12 +3387,16 @@ export default function XrayCalibrationWorkspace({
 
   const scheduleMobileStateUpdate = useCallback(
     (setter, rafRef, updaterRef, updater) => {
+      const guardedUpdater = (previous) => {
+        const next = typeof updater === "function" ? updater(previous) : updater;
+        return shallowEqualObjectArray(previous, next) ? previous : next;
+      };
       if (typeof window === "undefined") {
-        setter(updater);
+        setter(guardedUpdater);
         return;
       }
 
-      updaterRef.current = updater;
+      updaterRef.current = guardedUpdater;
       if (rafRef.current !== null) return;
 
       rafRef.current = window.requestAnimationFrame(() => {
@@ -3444,29 +3477,15 @@ export default function XrayCalibrationWorkspace({
     [scheduleMobileStateUpdate],
   );
 
-  const scheduleCutLayersUpdate = useCallback((updater) => {
-    const guardedUpdater = (prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      return shallowEqualObjectArray(prev, next) ? prev : next;
-    };
-
-    if (typeof window === "undefined") {
-      setCutLayers(guardedUpdater);
-      return;
-    }
-
-    mobileCutLayerRafUpdaterRef.current = guardedUpdater;
-    if (mobileCutLayerRafRef.current !== null) return;
-
-    mobileCutLayerRafRef.current = window.requestAnimationFrame(() => {
-      const pendingUpdater = mobileCutLayerRafUpdaterRef.current;
-      mobileCutLayerRafUpdaterRef.current = null;
-      mobileCutLayerRafRef.current = null;
-      if (pendingUpdater) {
-        setCutLayers(pendingUpdater);
-      }
-    });
-  }, []);
+  const scheduleCutLayersUpdate = useCallback(
+    (updater) => scheduleMobileStateUpdate(
+      setCutLayers,
+      mobileCutLayerRafRef,
+      mobileCutLayerRafUpdaterRef,
+      updater,
+    ),
+    [scheduleMobileStateUpdate],
+  );
 
   useEffect(() => {
     return () => {
@@ -3890,12 +3909,49 @@ export default function XrayCalibrationWorkspace({
     ],
   );
 
+  const getLayerGroupRotation = useCallback(layer=>{
+    if(!isPlanningLayout||!layer?.groupId||individualLayerRef.current===layer.id)return null;
+    return capturePlanningGroupRotation(planningObjectCollections,layer.groupId,lockedLineIds);
+  },[isPlanningLayout,planningObjectCollections,lockedLineIds]);
+
+  const applyLayerGroupRotation = useCallback((plan,delta,animate=false,gesture=null)=>{
+    if(!plan||plan.blocked)return false;
+    const apply=(kind,update)=>{
+      if(plan.origins[kind]?.size)update(items=>items.map(item=>{
+        const origin=plan.origins[kind].get(item.id);
+        if(!origin)return item;
+        const rotated=rotatePlanningGroupItem(kind,item,origin,plan.pivot,delta);
+        if(!gesture)return rotated;
+        const shifted=translatePlanningGroupItem(kind,rotated,rotated,gesture.dx,gesture.dy);
+        if(kind!=="layer"||origin.lockScale||item.lockScale)return shifted;
+        return {...shifted,
+          displayWidth:clamp(Number(origin.displayWidth||origin.sourceWidth||16)*gesture.scale,16,Math.max(16,modelWidth*3)),
+          displayHeight:clamp(Number(origin.displayHeight||origin.sourceHeight||16)*gesture.scale,16,Math.max(16,modelHeight*3))};
+      }));
+    };
+    apply("layer",animate?scheduleCutLayersUpdate:setCutLayers);
+    apply("line",animate?scheduleLinesUpdate:setLines);
+    apply("angle",animate?scheduleAnglesUpdate:setAngles);
+    apply("circle",animate?scheduleCirclesUpdate:setCircles);
+    apply("guide",animate?schedulePlanningGuidesUpdate:setPlanningGuides);
+    return true;
+  },[scheduleCutLayersUpdate,scheduleLinesUpdate,scheduleAnglesUpdate,scheduleCirclesUpdate,schedulePlanningGuidesUpdate,modelWidth,modelHeight]);
+
+  const rotateLayerGroupBy = useCallback((layer,delta)=>{
+    const plan=getLayerGroupRotation(layer);
+    if(!plan)return false;
+    if(plan.blocked)setNotice("Grup memiliki layer atau garis terkunci. Buka kunci atau klik dua kali untuk rotasi satu layer.");
+    else applyLayerGroupRotation(plan,delta);
+    return true;
+  },[getLayerGroupRotation,applyLayerGroupRotation]);
+
   const rotateSelectedLayerBy = useCallback(
     (deltaDegrees) => {
       if (!selectedCutLayer) {
         setNotice("Pilih layer dulu untuk rotasi.");
         return;
       }
+      if (rotateLayerGroupBy(selectedCutLayer,deltaDegrees)) return;
       if (selectedCutLayer.lockRotation) {
         const lockedAngle = Math.round(
           normalizeRotationDegrees(Number(selectedCutLayer.rotation || 0)),
@@ -3912,7 +3968,7 @@ export default function XrayCalibrationWorkspace({
         ),
       }));
     },
-    [selectedCutLayer, updateLayerById],
+    [selectedCutLayer, updateLayerById, rotateLayerGroupBy],
   );
 
   const scaleSelectedLayerBy = useCallback(
@@ -4879,6 +4935,7 @@ export default function XrayCalibrationWorkspace({
           ? Number(layer.rulerPxPerMm)
           : null,
         implantLibraryItemId: layer.implantLibraryItemId || null,
+        tkaModelConfig: layer.tkaModelConfig,
         cupConfig: layer.cupConfig,
         cupLinerSeparate: Boolean(layer.cupLinerSeparate),
         thaCupId: layer.thaCupId ?? null,
@@ -4919,6 +4976,12 @@ export default function XrayCalibrationWorkspace({
         maskPoints: Array.isArray(layer.maskPoints)
           ? layer.maskPoints.map((point) => cloneMaskPoint(point))
           : null,
+        resectionArtifact:layer.resectionArtifact || null,
+        resectionBandKeys:Array.isArray(layer.resectionBandKeys)?layer.resectionBandKeys:null,
+        resectionScope:layer.resectionScope||null,
+        resectionBone:layer.resectionBone||null,
+        resectionSource:layer.resectionSource||null,
+        resectionRaster:layer.resectionRaster||null,
         alignmentSimulation: layer.alignmentSimulation || null,
         alignmentMaskPolygons: Array.isArray(layer.alignmentMaskPolygons)
           ? layer.alignmentMaskPolygons.map((polygon) =>
@@ -5019,8 +5082,37 @@ export default function XrayCalibrationWorkspace({
     setStemPreviewDraft((current) => current === stemPreviewDraft ? null : current);
   }, [stemPreviewDraft, stemDrafts, previewSeated, seatedThaImages, selectedCutLayerId]);
 
+  const [tkaOrientationDraft, setTkaOrientationDraft] = useState(null);
+  const tkaRenderTask = useRef(null);
+  const [tkaModelBusy, setTkaModelBusy] = useState(false);
+  const [tkaMotion, setTkaMotion] = useState(null);
+  const updateTkaMotion = useCallback((id, degrees) => {
+    setTkaMotion((current) => degrees == null ? (current?.id === id ? null : current) : { id, degrees });
+  }, []);
+  const tkaPreviewRequest = useMemo(() => {
+    const layer = selectedCutLayer;
+    if (!layer?.tkaModelConfig || layer.hidden) return null;
+    const draft = tkaOrientationDraft?.id === layer.id ? tkaOrientationDraft.values : null;
+    const motion = tkaMotion?.id === layer.id ? tkaMotion : null;
+    if (!draft && !motion) return null;
+    return {
+      id: layer.id,
+      seated: false,
+      tka: {
+        ...layer.tkaModelConfig,
+        ...draft,
+        ...(motion ? { motionFlexion: motion.degrees } : {}),
+      },
+    };
+  }, [selectedCutLayer, tkaOrientationDraft, tkaMotion]);
+  const tkaPreviewFrame = useStemOrientationPreview(tkaPreviewRequest);
+
+  useEffect(() => {
+    setTkaOrientationDraft((current) => current?.id === selectedCutLayerId ? current : null);
+  }, [selectedCutLayerId]);
+
   const canvasDisplayLayers = useMemo(() => {
-    if (!(mmPerPixel > 0) || (!seatedThaAssemblies.length && !stemPreviewFrame && !cupDragFrame)) return cutLayers;
+    if (!(mmPerPixel > 0) || (!seatedThaAssemblies.length && !stemPreviewFrame && !cupDragFrame && !tkaPreviewFrame)) return cutLayers;
     const replacements = new Map();
     const covered = new Set();
     for (const { cup, liner, members, key } of seatedThaAssemblies) {
@@ -5070,8 +5162,20 @@ export default function XrayCalibrationWorkspace({
         covered.add(members[1].id);
       }
     }
+    if (tkaPreviewFrame) {
+      const layer = cutLayers.find((item) => item.id === tkaPreviewFrame.id);
+      if (layer) replacements.set(layer.id, {
+        ...layer,
+        image: tkaPreviewFrame.image,
+        sourceX: 0, sourceY: 0,
+        sourceWidth: tkaPreviewFrame.image.width,
+        sourceHeight: tkaPreviewFrame.image.height,
+        displayWidth: tkaPreviewFrame.widthMm / mmPerPixel,
+        displayHeight: tkaPreviewFrame.heightMm / mmPerPixel,
+      });
+    }
     return cutLayers.filter((layer) => !covered.has(layer.id)).map((layer) => replacements.get(layer.id) || layer);
-  }, [cutLayers, mmPerPixel, seatedThaAssemblies, seatedThaImages, stemPreviewFrame, previewLiner, cupDragFrame, draggedCup]);
+  }, [cutLayers, mmPerPixel, seatedThaAssemblies, seatedThaImages, stemPreviewFrame, previewLiner, cupDragFrame, draggedCup, tkaPreviewFrame]);
 
   const layerDisplayData = useMemo(() => {
     const map = new Map();
@@ -5089,6 +5193,7 @@ export default function XrayCalibrationWorkspace({
       version: 1,
       savedAt: Date.now(),
       mainImageSrc: getPersistableImageSrc(mainImageSrc),
+      mainImageCached: isTransientImageSrc(mainImageSrc) && cutLayers.some(isSavedResectionHatch),
       imageName,
       compareImageSrc: getPersistableImageSrc(compareImageSrc),
       compareImageName,
@@ -5185,6 +5290,7 @@ export default function XrayCalibrationWorkspace({
       compareMode,
       contrast,
       cropRect,
+      cutLayers,
       flipX,
       flipY,
       hkaSets,
@@ -8337,20 +8443,19 @@ export default function XrayCalibrationWorkspace({
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    const clearTemporaryStory = () => {
-      if (!mainImageFileRef.current && !hasTemporaryMainImage) return;
+    const saveOrClearTemporaryStory = () => {
+      if (!restoredRef.current || skipBeforeUnloadRef.current || skipNextAutosaveRef.current) return;
       try {
-        window.localStorage.removeItem(STORY_STORAGE_KEY);
+        if (image && cutLayers.some(isSavedResectionHatch)) {
+          window.localStorage.setItem(STORY_STORAGE_KEY, JSON.stringify(buildStoryPayload()));
+        } else if (mainImageFileRef.current || hasTemporaryMainImage) {
+          window.localStorage.removeItem(STORY_STORAGE_KEY);
+        }
       } catch (_ignored) {}
     };
-
-    window.addEventListener("pagehide", clearTemporaryStory);
-    window.addEventListener("beforeunload", clearTemporaryStory);
-    return () => {
-      window.removeEventListener("pagehide", clearTemporaryStory);
-      window.removeEventListener("beforeunload", clearTemporaryStory);
-    };
-  }, [hasTemporaryMainImage]);
+    window.addEventListener("pagehide", saveOrClearTemporaryStory);
+    return () => window.removeEventListener("pagehide", saveOrClearTemporaryStory);
+  }, [hasTemporaryMainImage, image, cutLayers, buildStoryPayload]);
 
   // Tampilkan dialog browser native saat user mau menutup/navigasi keluar
   useEffect(() => {
@@ -8464,37 +8569,20 @@ export default function XrayCalibrationWorkspace({
         }
 
         const payload = JSON.parse(raw);
-        if (!payload || !payload.mainImageSrc) {
-          restoredRef.current = true;
-          return;
-        }
-        if (!importedRaw && isTransientImageSrc(payload.mainImageSrc)) {
-          window.localStorage.removeItem(STORY_STORAGE_KEY);
-          const idbEntry = await loadImageFromIDB();
-          if (idbEntry?.dataUrl && !cancelled) {
-            const idbImage = await loadImageFromSrc(idbEntry.dataUrl).catch(
-              () => null,
-            );
-            if (idbImage && !cancelled) {
-              applyMainImageToWorkspace({
-                nextImage: idbImage,
-                nextImageName: idbEntry.name || "xray-image",
-                noticeText: `Gambar "${idbEntry.name || "X-ray"}" dipulihkan dari cache lokal.`,
-              });
-              setMainImageSrc(idbEntry.dataUrl);
-              setHasTemporaryMainImage(true);
-              restoredRef.current = true;
-            }
-          } else if (!cancelled) {
-            restoredRef.current = true;
-            setNotice(
-              "Cache lama berisi gambar besar dan sudah dibersihkan. Upload ulang X-ray untuk mulai.",
-            );
+        if (!payload) return;
+        let restoredMainSrc=payload.mainImageSrc;
+        const useCachedMain=(!restoredMainSrc && (payload.mainImageCached || payload.cutLayers?.some(isSavedResectionHatch))) ||
+          (!importedRaw && isTransientImageSrc(restoredMainSrc));
+        if(useCachedMain) {
+          const cached=await loadImageFromIDB();
+          if(cached?.dataUrl && (!payload.imageName || cached.name===payload.imageName)) restoredMainSrc=cached.dataUrl;
+          else if (!restoredMainSrc?.startsWith("data:image")) {
+            setNotice("Foto untuk story lokal belum tersedia. Buka kembali project JSON yang sesuai.");
+            return;
           }
-          return;
         }
-
-        const restoredImage = await loadImageFromSrc(payload.mainImageSrc);
+        if(!restoredMainSrc)return;
+        const restoredImage = await loadImageFromSrc(restoredMainSrc);
         if (cancelled) return;
 
         const parsedLines = Array.isArray(payload.lines) ? payload.lines : [];
@@ -8616,6 +8704,7 @@ export default function XrayCalibrationWorkspace({
                   ? Number(layer.rulerPxPerMm)
                   : null,
                 implantLibraryItemId: typeof layer.implantLibraryItemId === "string" ? layer.implantLibraryItemId : null,
+                tkaModelConfig: layer.tkaModelConfig ? normalizeTkaModelConfig(layer.tkaModelConfig) : undefined,
                 cupConfig: layer.cupConfig ? normalizeLeftCupConfig(layer.cupConfig) : undefined,
                 cupLinerSeparate: Boolean(layer.cupLinerSeparate),
                 thaCupId: Number.isFinite(layer.thaCupId) ? layer.thaCupId : null,
@@ -8666,6 +8755,12 @@ export default function XrayCalibrationWorkspace({
                           Number.isFinite(point.x) && Number.isFinite(point.y),
                       )
                   : null,
+                resectionArtifact:layer.resectionArtifact || null,
+                resectionBandKeys:Array.isArray(layer.resectionBandKeys)?layer.resectionBandKeys:null,
+                resectionScope:layer.resectionScope||null,
+                resectionBone:layer.resectionBone||null,
+                resectionSource:layer.resectionSource||null,
+                resectionRaster:layer.resectionRaster||null,
                 alignmentSimulation: layer.alignmentSimulation || null,
                 alignmentMaskPolygons: Array.isArray(
                   layer.alignmentMaskPolygons,
@@ -8683,33 +8778,28 @@ export default function XrayCalibrationWorkspace({
               };
 
               if (isImageBackedLayerKind(baseLayer.kind)) {
-                // Layer tanpa imageSrc = gambar upload lokal yang hilang setelah refresh
-                if (!baseLayer.imageSrc)
-                  return { ...baseLayer, _imageMissing: true };
-                try {
-                  const layerImage = await loadImageFromSrc(baseLayer.imageSrc);
-                  return { ...baseLayer, image: layerImage };
-                } catch {
-                  return { ...baseLayer, _imageMissing: true };
+                if(baseLayer.imageSrc) {
+                  try {
+                    const layerImage=await loadImageFromSrc(baseLayer.imageSrc);
+                    return {...baseLayer,image:layerImage};
+                  } catch { /* Recover generated layers below. */ }
                 }
-              }
-
-              if (baseLayer.kind === "free-cut") {
-                // Coba muat dari IDB (disimpan saat story terakhir di-save)
-                const cached = await loadCutLayerFromIDB(baseLayer.id);
-                const src = cached?.imageSrc || "";
-                if (!src) return null;
-                try {
-                  const layerImage = await loadImageFromSrc(src);
-                  return {
-                    ...baseLayer,
-                    imageSrc: src,
-                    image: layerImage,
-                    maskPoints: cached.maskPoints ?? baseLayer.maskPoints,
-                  };
-                } catch {
-                  return null;
+                if(isSavedResectionHatch(baseLayer)) {
+                  const restored=restoreResectionHatchLayer(baseLayer,
+                    payload.cropRect?.width || restoredImage.naturalWidth || restoredImage.width,
+                    payload.cropRect?.height || restoredImage.naturalHeight || restoredImage.height);
+                  if(restored)return restored;
                 }
+                if(baseLayer.kind==="free-cut") {
+                  const cached=await loadCutLayerFromIDB(baseLayer.id);
+                  if(cached?.imageSrc) {
+                    try {
+                      const layerImage=await loadImageFromSrc(cached.imageSrc);
+                      return {...baseLayer,imageSrc:cached.imageSrc,image:layerImage,maskPoints:cached.maskPoints??baseLayer.maskPoints};
+                    } catch { /* Keep missing-layer reporting. */ }
+                  }
+                }
+                return {...baseLayer,_imageMissing:true};
               }
 
               return baseLayer;
@@ -8725,8 +8815,8 @@ export default function XrayCalibrationWorkspace({
         );
 
         setImage(restoredImage);
-        setMainImageSrc(payload.mainImageSrc);
-        setHasTemporaryMainImage(false);
+        setMainImageSrc(restoredMainSrc);
+        setHasTemporaryMainImage(isTransientImageSrc(restoredMainSrc));
         setImageName(payload.imageName || "restored-image");
         setCompareImageSrc(
           getPersistableImageSrc(payload.compareImageSrc) || null,
@@ -8982,7 +9072,7 @@ export default function XrayCalibrationWorkspace({
       return;
     }
 
-    saveDebounceRef.current = setTimeout(() => {
+    const saveWorkspaceStory = () => {
       try {
         const payload = buildStoryPayload();
         window.localStorage.setItem(STORY_STORAGE_KEY, JSON.stringify(payload));
@@ -9002,7 +9092,13 @@ export default function XrayCalibrationWorkspace({
           );
         }
       }
-    }, 500);
+    };
+    if (flushResectionSaveRef.current) {
+      flushResectionSaveRef.current=false;
+      saveWorkspaceStory();
+    } else {
+      saveDebounceRef.current=setTimeout(saveWorkspaceStory,500);
+    }
 
     return () => {
       if (saveDebounceRef.current) {
@@ -9303,8 +9399,355 @@ export default function XrayCalibrationWorkspace({
     };
   }, []);
 
+  const [boneTab, setBoneTab] = useState(null);
+  const kneeSession = planningSessions.tka;
+  const longLeg = kneeSession.tkaImageMode !== "ap";
+  const boneKey = String(kneeSession.side) + (longLeg ? "-long" : "-ap");
+  const storedBonePlan = kneeSession.bonePlans?.[boneKey];
+  const bonePlan = useMemo(() => withResectionDisplay(withResectionReference(storedBonePlan)), [storedBonePlan]);
+  // The coronal planner owns a snapshot of landmark coordinates; the existing
+  // canvas continues to own image transforms, calibration, and pointer events.
+  const coronalImageIds = useRef(new WeakMap());
+  const coronalImageCounter = useRef(0);
+  if (image && !coronalImageIds.current.has(image)) {
+    coronalImageIds.current.set(image, "image-" + (++coronalImageCounter.current));
+  }
+  // cropRect is always set and equals the full image until the user really crops.
+  const coronalCropped = Boolean(cropRect && image && (cropRect.x || cropRect.y ||
+    Math.round(cropRect.width) < (image.naturalWidth || image.width) || Math.round(cropRect.height) < (image.naturalHeight || image.height)));
+  const coronalSeed = {
+    mode: longLeg ? "long" : "ap",
+    side: String(kneeSession.side).toLowerCase() === "left" ? "L" : "R",
+    src: image?.currentSrc || image?.src || (image ? "active-image" : null),
+    imageId: image ? coronalImageIds.current.get(image) : "",
+    cropId: coronalCropped ? [cropRect.x,cropRect.y,cropRect.width,cropRect.height].join(":") : "full",
+    imageName,
+    width: modelWidth,
+    height: modelHeight,
+    rawLandmarks: null,
+    mmPerPixel: hasCalibration && mmPerPixel > 0 ? mmPerPixel : null,
+    cropped: coronalCropped,
+  };
+  const coronal = useCoronalPlanner(coronalSeed,imageToScreenPoint,screenToImagePoint,viewport,{
+    load: (mode, side) => kneeSession.coronalCases?.[side + "-" + mode],
+    save: ({ imageId, ...saved }) => setPlanningSessions(current => current.tka.side && String(current.tka.side).toLowerCase() === (saved.side === "L" ? "left" : "right") ? ({
+      ...current, tka: { ...current.tka, coronalCases: { ...current.tka.coronalCases, [saved.side + "-" + saved.mode]: saved } },
+    }) : current),
+  });
+  const currentCoronalCase=coronal.cases[coronalSeed.mode];
+  const savedCoronalCase=kneeSession.coronalCases?.[coronalSeed.side+"-"+coronalSeed.mode];
+  const primaryCoronalCase=useMemo(()=>{
+    if(!image||!kneeSession.side)return null;
+    return matchesCoronalCase(currentCoronalCase,coronalSeed) ? currentCoronalCase : restoreCase(savedCoronalCase,coronalSeed);
+  },[currentCoronalCase,savedCoronalCase,image,kneeSession.side,coronalSeed.mode,coronalSeed.side,coronalSeed.cropId,coronalSeed.imageId,coronalSeed.width,coronalSeed.height,coronalSeed.mmPerPixel]);
+  const primaryCoronalProgress=coronalLandmarkProgress(primaryCoronalCase,coronalSeed.mode);
+  const primaryCoronalMetrics=useMemo(()=>coronalWorkflowMetrics(primaryCoronalCase),[primaryCoronalCase]);
+  const [coronalInitialTab,setCoronalInitialTab]=useState("Titik");
+  const boneSource=useMemo(()=>{
+    if(!boneTab||planningProcedure!=="tka"||!primaryCoronalCase)return null;
+    const points=measurementLandmarks(primaryCoronalCase),r=coronalResults(primaryCoronalCase);
+    return {
+      hip:points.hip,knee:points.knee,ankle:points.ankle,
+      femCondyleMedial:points.fMed,femCondyleLateral:points.fLat,
+      tibPlateauMedial:points.tMed,tibPlateauLateral:points.tLat,
+      anatomicalAxes:{femoral:{start:points.fProx,end:points.fDist},tibial:{start:points.tProx,end:points.tDist}},
+      axisReference:primaryCoronalCase.mode==="ap"?"estimated-ap":"measured",
+      deviation:r.hka?.varus??null,
+    };
+  },[boneTab,planningProcedure,primaryCoronalCase]);
+  const boneOpen = isPlanningLayout && planningProcedure === "tka" && image && boneTab;
+  const boneScale = Number.isFinite(mmPerPixel) && mmPerPixel > 0 ? mmPerPixel : null;
+  const saveBone = (plan) => setPlanningSessions(current => ({
+    ...current, tka: { ...current.tka, bonePlans: { ...current.tka.bonePlans, [boneKey]: withResectionDisplay(withResectionReference(plan)) } },
+  }));
+  const [bonePreviewing, setBonePreviewing] = useState(false);
+  const boneAligned = useMemo(() => boneOpen ? alignBonePlan(bonePlan, boneScale, boneSource) : null, [boneOpen, bonePlan, boneScale, boneSource]);
+  const bonePreview = bonePreviewing && (boneTab === "Cutting" || boneTab === "Result") ? cutPreview(boneAligned,bonePreviewing) : null;
+  const { bonePointer, boneDrag } = useBonePointer({
+    boneOpen: boneOpen && !bonePreview, bonePlan, boneScale, boneTab, saveBone, setHistoryPaused,
+    screenToImagePoint, imageToScreenPoint,
+  });
+
+  // On stacked (phone) layouts the panel takes half the canvas, so show the whole X-ray again.
+  const fitAfterLayout = useRef(fitImageToViewport);
+  fitAfterLayout.current = fitImageToViewport;
+  useEffect(() => {
+    if (!coronal.opened || !window.matchMedia("(max-width: 900px)").matches) return;
+    const timer = window.setTimeout(() => fitAfterLayout.current(), 250);
+    return () => window.clearTimeout(timer);
+  }, [coronal.opened]);
+  // Calibrate with the existing canvas tool, then come back to the same landmarks.
+  const coronalResumeScale = useRef(undefined);
+  function calibrateFromCoronal() {
+    coronal.close();
+    coronalResumeScale.current = mmPerPixel;
+    setSimpleCalibrationModalOpen(true);
+  }
+  useEffect(() => {
+    if (coronalResumeScale.current === undefined || !boneScale || mmPerPixel === coronalResumeScale.current) return;
+    coronalResumeScale.current = undefined;
+    if (planningProcedure === "tka") openCoronalPlanner();
+  }, [mmPerPixel, boneScale, planningProcedure]);
+  function continueToResection() {
+    const plan = coronal.live && bonePlanFromCoronal(coronal.live, bonePlan);
+    if (!plan) return;
+    if (anatomyLocked(bonePlan)) {
+      setNotice("Sumbu atau garis sendi di Reseksi Tulang terkunci. Buka kuncinya dulu.");
+      return;
+    }
+    if (bonePlan?.confirmed && !bonePlan.needsReview && !window.confirm("Ganti sumbu dan garis sendi di Reseksi Tulang dengan titik dari Coronal Alignment? Sudut, kedalaman, dan skenario tersimpan tidak diubah.")) return;
+    persistPlannerArtifacts("coronal");
+    coronal.close();
+    saveBone(plan);
+    setBonePreviewing(false);
+    setBoneTab("Cutting");
+    setNotice("Titik Coronal Alignment dipakai di Reseksi Tulang.");
+  }
+  const coronalOpen = Boolean(coronal.opened && isPlanningLayout && planningProcedure === "tka");
+  const plannerArtifactsActive = Boolean(boneOpen || coronalOpen);
+  const resectionScope = source => source==="coronal" && (coronal.live || primaryCoronalCase)
+    ? ((coronal.live || primaryCoronalCase).side==="L"?"left":"right")+"-"+(coronal.live || primaryCoronalCase).mode
+    : boneKey;
+
+  function plannerBands(source, includeEmpty = false) {
+    return source === "coronal"
+      ? ((coronal.live || primaryCoronalCase) ? coronalResectionBands(coronal.live || primaryCoronalCase,coronal.show,coronal.lineWidth,includeEmpty) : [])
+      : boneResectionBands(bonePlan,boneScale,includeEmpty);
+  }
+
+  const bandKey=resectionBandKey;
+
+  function makeHatchLayer(bands,id,auto,hidden = false,scope = boneKey) {
+    const layer=createResectionHatchLayer({bands,id,auto,hidden,scope,imageWidth:modelWidth,imageHeight:modelHeight});
+    if(!layer)throw new Error("Area arsiran berada di luar foto.");
+    return layer;
+  }
+
+  function hatchVisible(source,bone) {
+    return source === "coronal" ? boneLayerVisible(coronal.show,bone,"hatch") : bonePlan?.showResectionBand!==false;
+  }
+
+  function saveResectionGuides(source,bands) {
+    const points = source === "coronal" && coronal.live ? measurementLandmarks(coronal.live) : null;
+    const guides = bands.flatMap(band=>{
+      const name=band.bone,isFemur=name==="femur";
+      const bone=bonePlan?.[name],layers=bone?.layers;
+      const anatomical = points ? {prox:points[isFemur?"fProx":"tProx"],dist:points[isFemur?"fDist":"tDist"]} : {prox:bone?.a,dist:bone?.b};
+      const palette=points ? anatomyColors[name] : {axis:layers.Axis.color,joint:layers.Joint.color,reference:layers.Reference.color};
+      const visible=points ? {
+        axis:boneLayerVisible(coronal.show,name,"reference"),joint:boneLayerVisible(coronal.show,name,"actual"),
+        reference:boneLayerVisible(coronal.show,name,"reference"),cut:boneLayerVisible(coronal.show,name,"cut"),
+      } : {axis:layers.Axis.visible,joint:layers.Joint.visible,reference:layers.Reference.visible,cut:layers.Cut.visible};
+      return resectionGuideSpecs(band,anatomical,palette,visible).map(guide=>({...guide,resectionGuide:resectionScope(source)+":"+guide.resectionGuide}));
+    });
+    if (!guides.length) return;
+    const mapped=guides.map(guide=>{
+      const existing=lines.find(line=>line.resectionGuide===guide.resectionGuide);
+      const resectionGuideKey=JSON.stringify([guide.x1,guide.y1,guide.x2,guide.y2,guide.color,guide.strokeWidth]);
+      if (existing?.resectionGuideKey===resectionGuideKey) return existing;
+      return {...guide,resectionGuideKey,id:existing?.id??nextLineIdRef.current++,hidden:existing?.hidden??guide.hidden};
+    });
+    const keys=new Set(mapped.map(line=>line.resectionGuide));
+    setLines(previous=>[...previous.filter(line=>!keys.has(line.resectionGuide)),...mapped]);
+  }
+
+  function setSavedResectionVisibility(kind,visible,bone) {
+    const source=coronalOpen?"coronal":"bone";
+    const scope=resectionScope(source);
+    if(kind==="hatch"){
+      const otherVisible=bone?hatchVisible(source,bone==="femur"?"tibia":"femur"):true;
+      setCutLayers(previous=>setResectionHatchVisibility(previous,scope,visible,bone,otherVisible));
+    }else setLines(previous=>setResectionCutVisibility(previous,scope,visible,bone));
+  }
+
+  function currentHatchLayers(source,bands,firstId) {
+    const positive=bands.filter(hasResectionBand);
+    const scope=resectionScope(source);
+    const {retained,missing}=planIndividualHatchLayers(cutLayers,scope,positive.map(bandKey));
+    const generated=positive.filter(band=>missing.includes(bandKey(band))).map((band,i)=>{
+      const previous=cutLayers.find(layer=>isSavedResectionHatch(layer)&&layer.resectionScope===scope&&layer.resectionBandKeys?.includes(bandKey(band)));
+      return makeHatchLayer([band],firstId+i,true,(previous?.resectionBandKeys?.length===1?previous.hidden:undefined)??!hatchVisible(source,band.bone),scope);
+    });
+    return {retained,generated};
+  }
+
+  function persistPlannerArtifacts(source) {
+    const bands=plannerBands(source,true);
+    if (!image || !bands.length) return;
+    try {
+      const {retained,generated}=currentHatchLayers(source,bands,nextCutLayerIdRef.current);
+      nextCutLayerIdRef.current+=generated.length;
+      if (generated.length||retained.length!==cutLayers.length) {
+        flushResectionSaveRef.current=true;
+        setCutLayers([...retained,...generated]);
+      }
+      saveResectionGuides(source,bands);
+    } catch {
+      setNotice("Arsiran belum dapat disimpan. Periksa area foto dan garis potong.");
+    }
+  }
+
+  function addResectionLayers(selection, source) {
+    if (!image || !(modelWidth > 0 && modelHeight > 0)) return false;
+    const bands=plannerBands(source);
+    const selected=selection==="femur"||selection==="tibia" ? bands.filter(band=>band.bone===selection) : bands;
+    if (selected.length !== (selection==="combined"||selection==="separate"?2:1)) {
+      setNotice("Atur bidang potong hingga tersedia area arsiran positif pada tulang yang dipilih.");
+      return false;
+    }
+    const groups=selection==="separate"?selected.map(band=>[band]):[selected];
+    try {
+      const shown=new Set(),newLayers=[];
+      for (const group of groups) {
+        const keys=group.map(bandKey);
+        const existing=cutLayers.find(layer=>isSavedResectionHatch(layer)&&layer.resectionScope===resectionScope(source)&&layer.resectionBandKeys?.length===keys.length&&keys.every(key=>layer.resectionBandKeys.includes(key)));
+        if (existing) shown.add(existing.id);
+        else newLayers.push(makeHatchLayer(group,nextCutLayerIdRef.current+newLayers.length,false,false,resectionScope(source)));
+      }
+      nextCutLayerIdRef.current+=newLayers.length;
+      const keys=new Set(selected.map(bandKey));
+      flushResectionSaveRef.current=true;
+      setCutLayers(previous=>[...previous.map(layer=>{
+        if(shown.has(layer.id))return {...layer,hidden:false};
+        if(isSavedResectionHatch(layer)&&layer.resectionScope===resectionScope(source)&&layer.resectionBandKeys?.some(key=>keys.has(key)) &&
+          (selection==="combined" ? layer.resectionBandKeys.length===1 : layer.resectionBandKeys.length>1))return {...layer,hidden:true};
+        return layer;
+      }),...newLayers]);
+      saveResectionGuides(source,selected);
+      if (source==="coronal") coronal.setShow(previous=>selected.reduce((show,band)=>setBoneLayerVisible(show,band.bone,"hatch",true),previous));
+      else saveBone({...bonePlan,showResectionBand:true});
+      const activeId=newLayers[0]?.id??shown.values().next().value;
+      if(source==="coronal")coronal.close();
+      else {setBonePreviewing(false);setBoneTab(null);}
+      handleToolChange("pan");
+      if(activeId!=null)focusLayerCanvas(activeId);
+      if(mainImageSrc?.startsWith("data:image"))void saveImageToIDB(mainImageSrc,imageName);
+      setNotice("Layer arsiran disimpan dan dipilih di kanvas. Gunakan panel Layer tulang & arsiran.");
+      return true;
+    } catch {
+      setNotice("Layer arsiran gagal dibuat. Coba kembali.");
+      return false;
+    }
+  }
+  useEffect(() => {
+    if (!isPlanningLayout || planningProcedure!=="tka" || coronalOpen || boneOpen) return;
+    const selected=cutLayers.find(layer=>layer.id===selectedCutLayerId);
+    if (!isPlannerRealCutLayer(selected)) return;
+    const source=selected.resectionSource==="bone" || (!primaryCoronalCase && bonePlan?.confirmed) ? "bone" : "coronal";
+    const scope=resectionScope(source);
+    if (selected.resectionScope && selected.resectionScope!==scope) return;
+    const bands=plannerBands(source).filter(hasResectionBand);
+    if (!bands.length) return;
+    const legacy=cutLayers.some(layer=>layer.resectionArtifact==="auto-hatch"&&layer.resectionScope===scope&&layer.resectionBandKeys?.length>1);
+    const missing=bands.some(band=>!cutLayers.some(layer=>isSavedResectionHatch(layer)&&layer.resectionScope===scope&&layer.resectionBandKeys?.length===1&&
+      (layer.resectionBone===band.bone||layer.resectionBandKeys[0].startsWith(JSON.stringify([band.bone]).slice(0,-1)+","))));
+    if (!legacy&&!missing) return;
+    try {
+      const {retained,generated}=currentHatchLayers(source,bands,nextCutLayerIdRef.current);
+      nextCutLayerIdRef.current+=generated.length;
+      flushResectionSaveRef.current=true;
+      setCutLayers([...retained,...generated]);
+    } catch {
+      setNotice("Layer arsiran belum dapat dibuat. Periksa garis potong.");
+    }
+  }, [selectedCutLayerId,primaryCoronalCase,bonePlan,boneScale,coronalOpen,boneOpen,isPlanningLayout,planningProcedure]);
+  const hasPlannerRealCut = cutLayers.some(isPlannerRealCutLayer);
+  const editingRealCutPlan = Boolean(hasPlannerRealCut && (boneOpen || coronalOpen));
+
+  function createPlannerRealCut(source, mode) {
+    const plan = source === "coronal"
+      ? coronal.live && alignCuts(coronal.live)
+      : boneAligned;
+    const geometry = realCutPolygons(plan,modelWidth,modelHeight);
+    if (!image || !geometry) {
+      setNotice("Lengkapi landmark, kalibrasi, dan kedua bidang potong sebelum Real Cut.");
+      return false;
+    }
+    const selected = cutPreview(plan,mode);
+    if (!selected) return false;
+    try {
+      // Snapshot the active crop and tone in image coordinates, without viewport transforms or overlays.
+      const processed = normalizeImageProcessingMode(imageProcessingMode) !== "normal" ? processedXrayCanvasRef.current : null;
+      let sourceImage = processed || image;
+      let sourceOffsetX = processed ? 0 : cropRect?.x || 0;
+      let sourceOffsetY = processed ? 0 : cropRect?.y || 0;
+      if (processed || contrast !== 100 || level !== 100 || invertImage) {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(modelWidth);
+        canvas.height = Math.ceil(modelHeight);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Kanvas Real Cut tidak tersedia.");
+        const toned = prepareImageTone(ctx,sourceImage,{contrast,level,invert:invertImage});
+        if (processed) ctx.drawImage(toned,0,0,canvas.width,canvas.height);
+        else ctx.drawImage(toned,sourceOffsetX,sourceOffsetY,modelWidth,modelHeight,0,0,canvas.width,canvas.height);
+        sourceImage = canvas;
+        sourceOffsetX = 0;
+        sourceOffsetY = 0;
+      }
+      const layers = buildPlannerRealCutLayers({
+        sourceImage, sourceOffsetX, sourceOffsetY, geometry, placement:selected,
+        firstId:nextCutLayerIdRef.current, token:"tka-real-cut-" + Date.now(),
+      });
+      if (!layers) throw new Error("Fragmen Real Cut gagal dibuat.");
+      const bands=plannerBands(source,true);
+      const {retained,generated}=currentHatchLayers(source,bands,nextCutLayerIdRef.current+layers.length);
+      nextCutLayerIdRef.current += layers.length+generated.length;
+      const previous=retained.filter(layer=>!isPlannerRealCutLayer(layer)).map(layer=>
+        typeof layer.alignmentSimulation==="string" && layer.alignmentSimulation.startsWith("tka-alignment-") ? {...layer,hidden:true} : layer);
+      const isHatch=layer=>isSavedResectionHatch(layer);
+      const scopedLayers=layers.map((layer,index)=>({...layer,resectionBone:index===0?"femur":"tibia",resectionScope:resectionScope(source),resectionSource:source}));
+      flushResectionSaveRef.current=true;
+      setCutLayers([...previous.filter(layer=>!isHatch(layer)),...scopedLayers,...previous.filter(isHatch),...generated]);
+      saveResectionGuides(source,bands);
+      coronal.setPreviewing(false);
+      if (coronal.opened) coronal.close();
+      setBonePreviewing(false);
+      setBoneTab(null);
+      handleToolChange("pan");
+      focusLayerSettings(layers[1].id);
+      setNotice("Real Cut dibuat. Femur dan tibia menjadi dua layer independen. Geser atau putar fragmen melalui kanvas atau Layer. Undo untuk kembali.");
+      return true;
+    } catch {
+      setNotice("Real Cut gagal dibuat. Periksa area potong dan foto aktif.");
+      return false;
+    }
+  }
+
+  function exportCoronalPng() {
+    const source = imageCanvasRef.current, overlay = overlayCanvasRef.current;
+    if (!source || !overlay || !coronal.live) return;
+    const output = document.createElement("canvas");
+    output.width = source.width; output.height = source.height;
+    const ctx = output.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(source,0,0); ctx.drawImage(overlay,0,0);
+    output.toBlob(blob => {
+      if (!blob) return;
+      const url=URL.createObjectURL(blob),link=document.createElement("a");
+      link.href=url;link.download="zakzav-coronal-preview.png";link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    },"image/png");
+  }
+  function openCoronalPlanner(tab = "Titik") {
+    if (!image || !kneeSession.side) {
+      setNotice("Pilih citra X-ray dan sisi lutut sebelum membuka Coronal Alignment.");
+      return;
+    }
+    if (boneOpen) persistPlannerArtifacts("bone");
+    handleToolChange("pan");
+    setSelectedCutLayerId(null);
+    setSelectedCutLayerExtraIds([]);
+    setBoneTab(null);
+    setCoronalInitialTab(typeof tab==="string"&&["Titik","Hasil","Simulasi","Tampilan"].includes(tab)?tab:"Titik");
+    coronal.open();
+  }
+  useEffect(() => {
+    if (planningProcedure !== "tka" && coronal.opened) coronal.close();
+  }, [planningProcedure, coronal.opened]);
+
   const getHistorySnapshot = useCallback(
     () => ({
+      bonePlans: kneeSession.bonePlans,
       lines: lines.map((item) => ({ ...item })),
       angles: angles.map((item) => ({
         ...item,
@@ -9398,6 +9841,7 @@ export default function XrayCalibrationWorkspace({
       tkaCustomTargetHkaDeg,
     }),
     [
+      kneeSession.bonePlans,
       actualMmInput,
       actualUnit,
       calibrationDraftStrokeWidth,
@@ -9482,6 +9926,7 @@ export default function XrayCalibrationWorkspace({
 
   const applyHistorySnapshot = useCallback((snapshot) => {
     historyApplyingRef.current = true;
+    setPlanningSessions(current => ({ ...current, tka: { ...current.tka, bonePlans: snapshot.bonePlans } }));
     setLines(snapshot.lines.map((item) => ({ ...item })));
     // Keep the "which pelvic analysis run is active" ref in sync with the
     // restored lines, same derivation used on autosave restore (line ~8172)
@@ -9689,7 +10134,7 @@ export default function XrayCalibrationWorkspace({
     (imagePoint) => {
       if (isCoarsePointer) {
         return pickTouchLine(
-          lines.filter((line) => !(hideSavedCalibrationLine && line.id === calibrationLineId)),
+          lines.filter((line) => !(hideSavedCalibrationLine && line.id === calibrationLineId) && !(plannerArtifactsActive && line.resectionGuide) && !(isPlanningLayout && planningProcedure === "tka" && line.tkaSourceId && (line.tkaAxisRole || line.tkaCutRole))),
           imagePoint, view.scale, selectedLineId, 24,
         );
       }
@@ -9699,7 +10144,7 @@ export default function XrayCalibrationWorkspace({
       let minDistance = Infinity;
 
       for (const line of lines) {
-        if (line.hidden) continue;
+        if (line.hidden || (plannerArtifactsActive && line.resectionGuide) || (isPlanningLayout && planningProcedure === "tka" && line.tkaSourceId && (line.tkaAxisRole || line.tkaCutRole))) continue;
         if (hideSavedCalibrationLine && line.id === calibrationLineId) continue;
         const distance = distancePointToSegment(imagePoint, line);
         if (distance <= thresholdInImage && distance < minDistance) {
@@ -9716,6 +10161,9 @@ export default function XrayCalibrationWorkspace({
       isCoarsePointer,
       lines,
       selectedLineId,
+      plannerArtifactsActive,
+      isPlanningLayout,
+      planningProcedure,
       view.scale,
     ],
   );
@@ -9907,7 +10355,7 @@ export default function XrayCalibrationWorkspace({
       let minDistance = Infinity;
 
       for (const line of lines) {
-        if (line.hidden) continue;
+        if (line.hidden || (isPlanningLayout && planningProcedure === "tka" && line.tkaSourceId && (line.tkaAxisRole || line.tkaCutRole))) continue;
         if (isCoarsePointer && line.id !== touchLineId) continue;
         if (hideSavedCalibrationLine && line.id === calibrationLineId) continue;
         const handles = [
@@ -9942,6 +10390,8 @@ export default function XrayCalibrationWorkspace({
       hideSavedCalibrationLine,
       isCoarsePointer,
       lines,
+      isPlanningLayout,
+      planningProcedure,
       view.scale,
     ],
   );
@@ -10094,7 +10544,7 @@ export default function XrayCalibrationWorkspace({
     (screenPoint) => {
       for (let index = lines.length - 1; index >= 0; index -= 1) {
         const line = lines[index];
-        if (line.hidden) continue;
+        if (line.hidden || (isPlanningLayout && planningProcedure === "tka" && line.tkaSourceId && (line.tkaAxisRole || line.tkaCutRole))) continue;
         if (
           line.showLabel === false ||
           (hideSavedCalibrationLine && line.id === calibrationLineId)
@@ -10129,6 +10579,8 @@ export default function XrayCalibrationWorkspace({
       hideSavedCalibrationLine,
       imageToScreenPoint,
       lines,
+      isPlanningLayout,
+      planningProcedure,
     ],
   );
 
@@ -10172,6 +10624,7 @@ export default function XrayCalibrationWorkspace({
 
   const findHkaLabelByPoint = useCallback(
     (screenPoint) => {
+      if (isPlanningLayout && planningProcedure === "tka") return null;
       for (let index = hkaSets.length - 1; index >= 0; index -= 1) {
         const item = hkaSets[index];
         if (item.hidden) continue;
@@ -10226,7 +10679,7 @@ export default function XrayCalibrationWorkspace({
       }
       return null;
     },
-    [hkaSets, imageToScreenPoint],
+    [hkaSets, imageToScreenPoint, isPlanningLayout, planningProcedure],
   );
 
   const findClosestAngleHandle = useCallback(
@@ -10406,6 +10859,7 @@ export default function XrayCalibrationWorkspace({
 
   const findClosestHkaHandle = useCallback(
     (imagePoint) => {
+      if (isPlanningLayout && planningProcedure === "tka") return null;
       const thresholdInImage =
         (isCoarsePointer ? MOBILE_HANDLE_TARGET_SCREEN : 10) / view.scale;
       let picked = null;
@@ -10432,11 +10886,12 @@ export default function XrayCalibrationWorkspace({
 
       return picked;
     },
-    [hkaSets, isCoarsePointer, view.scale],
+    [hkaSets, isCoarsePointer, view.scale, isPlanningLayout, planningProcedure],
   );
 
   const findClosestHkaId = useCallback(
     (imagePoint) => {
+      if (isPlanningLayout && planningProcedure === "tka") return null;
       const thresholdInImage =
         (isCoarsePointer ? MOBILE_TOUCH_TARGET_SCREEN : 10) / view.scale;
       let pickedId = null;
@@ -10500,7 +10955,7 @@ export default function XrayCalibrationWorkspace({
 
       return pickedId;
     },
-    [hkaSets, isCoarsePointer, view.scale],
+    [hkaSets, isCoarsePointer, view.scale, isPlanningLayout, planningProcedure],
   );
 
   const findFreeLinePointHandle = useCallback(
@@ -10908,7 +11363,8 @@ export default function XrayCalibrationWorkspace({
 
       for (let i = cutLayers.length - 1; i >= 0; i -= 1) {
         const layer = cutLayers[i];
-        if (layer.hidden || (isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer))) continue;
+        if (layer.hidden || (editingRealCutPlan && isPlannerRealCutLayer(layer)) || (plannerArtifactsActive && isSavedResectionHatch(layer)) || (isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer))) continue;
+        if ((isSavedResectionHatch(layer)||isPlannerRealCutLayer(layer))&&layer.id!==selectedCutLayerId)continue;
         if (layer.rotationPivot?.enabled) {
           const pivot = layer.rotationPivot;
           const guides = pivot.guides || {
@@ -10943,7 +11399,7 @@ export default function XrayCalibrationWorkspace({
             };
           }
         }
-        const controlPoints = getLayerControlPoints(layer);
+        const controlPoints = getLayerControlPoints(layer,(isSavedResectionHatch(layer)||isPlannerRealCutLayer(layer))?40/view.scale:0);
 
         for (const controlPoint of controlPoints) {
           if (
@@ -10968,7 +11424,7 @@ export default function XrayCalibrationWorkspace({
 
       return null;
     },
-    [cutLayers, isCoarsePointer, isPlanningLayout, planningProcedure, modelHeight, modelWidth, view.scale],
+    [cutLayers, editingRealCutPlan, plannerArtifactsActive, isCoarsePointer, isPlanningLayout, planningProcedure, selectedCutLayerId, modelHeight, modelWidth, view.scale],
   );
 
   const isPointInCutLayer = useCallback((imagePoint, layer) => {
@@ -10985,11 +11441,11 @@ export default function XrayCalibrationWorkspace({
     (imagePoint) => {
       for (let i = cutLayers.length - 1; i >= 0; i -= 1) {
         const layer = cutLayers[i];
-        if (!layer.hidden && isPointInCutLayer(imagePoint, layer)) return layer.id;
+        if (!layer.hidden && !(editingRealCutPlan && isPlannerRealCutLayer(layer)) && !(plannerArtifactsActive && isSavedResectionHatch(layer)) && isPointInCutLayer(imagePoint, layer)) return layer.id;
       }
       return null;
     },
-    [cutLayers, isPointInCutLayer],
+    [cutLayers, editingRealCutPlan, plannerArtifactsActive, isPointInCutLayer],
   );
 
   const renderLayers = useCallback(() => {
@@ -11007,6 +11463,7 @@ export default function XrayCalibrationWorkspace({
       if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
         canvas.width = targetWidth;
         canvas.height = targetHeight;
+        if (canvas === imageCanvas) imagePaintKeyRef.current = null;
       }
       canvas.style.width = `${viewport.width}px`;
       canvas.style.height = `${viewport.height}px`;
@@ -11021,269 +11478,295 @@ export default function XrayCalibrationWorkspace({
 
     if (!imageCtx || !overlayCtx) return;
 
-    imageCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    imageCtx.clearRect(0, 0, viewport.width, viewport.height);
+    // Landmark-only edits redraw the overlay without recompositing the X-ray.
+    // Preview modes modify the image canvas itself, so they always start afresh.
+    const imagePreviewActive = (boneOpen && !coronalOpen && Boolean(bonePreview)) ||
+      (coronalOpen && coronal.live && (coronal.preview || coronal.display === "split"));
+    const imagePaintKey = [
+      imageCanvas, ratio, targetWidth, targetHeight, viewport.width, viewport.height,
+      image, imageWidth, imageHeight, modelWidth, modelHeight, cropRect,
+      rotation, flipX, flipY, view.x, view.y, view.scale,
+      activeImageProcessingMode, processedXrayVersion, contrast, level, invertImage,
+      cutLayers, canvasDisplayLayers, layerDisplayData, editingRealCutPlan,
+      plannerArtifactsActive, isPlanningLayout, planningProcedure,
+      selectedCutLayerId,
+      // Group membership may be rebuilt by a line edit. Only layer highlights
+      // affect the image canvas.
+      JSON.stringify([...selectedCutLayerIdsSet]),
+      JSON.stringify([...planningGroupHighlight].filter((key) => key.startsWith("layer:"))),
+    ];
+    const previousImagePaintKey = imagePaintKeyRef.current;
+    const redrawImage = imagePreviewActive || !previousImagePaintKey ||
+      imagePaintKey.some((value, index) => !Object.is(value, previousImagePaintKey[index]));
 
-    if (
-      image &&
-      imageWidth > 0 &&
-      imageHeight > 0 &&
-      modelWidth > 0 &&
-      modelHeight > 0
-    ) {
-      const sourceX = cropRect?.x || 0;
-      const sourceY = cropRect?.y || 0;
-      const sourceW = cropRect?.width || imageWidth;
-      const sourceH = cropRect?.height || imageHeight;
+    if (redrawImage) {
+      imagePaintKeyRef.current = null;
+      imageCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      imageCtx.clearRect(0, 0, viewport.width, viewport.height);
 
-      const p0 = orientPoint(
-        0,
-        0,
-        modelWidth,
-        modelHeight,
-        rotation,
-        flipX,
-        flipY,
-      );
-      const p1 = orientPoint(
-        1,
-        0,
-        modelWidth,
-        modelHeight,
-        rotation,
-        flipX,
-        flipY,
-      );
-      const p2 = orientPoint(
-        0,
-        1,
-        modelWidth,
-        modelHeight,
-        rotation,
-        flipX,
-        flipY,
-      );
-      const a = p1.x - p0.x;
-      const b = p1.y - p0.y;
-      const c = p2.x - p0.x;
-      const d = p2.y - p0.y;
-      const e = p0.x;
-      const f = p0.y;
+      if (
+        image &&
+        imageWidth > 0 &&
+        imageHeight > 0 &&
+        modelWidth > 0 &&
+        modelHeight > 0
+      ) {
+        const sourceX = cropRect?.x || 0;
+        const sourceY = cropRect?.y || 0;
+        const sourceW = cropRect?.width || imageWidth;
+        const sourceH = cropRect?.height || imageHeight;
 
-      imageCtx.save();
-      imageCtx.translate(view.x, view.y);
-      imageCtx.scale(view.scale, view.scale);
-      imageCtx.transform(a, b, c, d, e, f);
-      const processedXrayCanvas =
-        activeImageProcessingMode !== "normal"
-          ? processedXrayCanvasRef.current
-          : null;
-      const tonedSource = prepareImageTone(imageCtx, processedXrayCanvas || image, {
-        contrast, level, invert: invertImage,
-      });
-      imageCtx.imageSmoothingEnabled = true;
-      if (processedXrayCanvas) {
-        imageCtx.drawImage(tonedSource, 0, 0, modelWidth, modelHeight);
-      } else {
-        imageCtx.drawImage(
-          tonedSource,
-          sourceX,
-          sourceY,
-          sourceW,
-          sourceH,
+        const p0 = orientPoint(
           0,
           0,
           modelWidth,
           modelHeight,
+          rotation,
+          flipX,
+          flipY,
         );
-      }
-
-      const baseCutoutPolygons = cutLayers.flatMap((layer) => {
-        const alignmentPolygons =
-          !layer.hidden && Array.isArray(layer.alignmentMaskPolygons)
-            ? layer.alignmentMaskPolygons
-            : [];
-        const realCutPolygon =
-          layer.kind === "free-cut" &&
-          layer.cutMode === "real" &&
-          !layer.sourceLayerId &&
-          Array.isArray(layer.sourceCutoutPolygon)
-            ? [layer.sourceCutoutPolygon]
-            : [];
-        return [...alignmentPolygons, ...realCutPolygon];
-      });
-      if (baseCutoutPolygons.length > 0) {
-        imageCtx.save();
-        imageCtx.globalCompositeOperation = "destination-out";
-        imageCtx.globalAlpha = 1;
-        imageCtx.filter = "none";
-        imageCtx.fillStyle = "#000000";
-        for (const polygon of baseCutoutPolygons) {
-          if (!Array.isArray(polygon) || polygon.length < 3) continue;
-          tracePolygonPath(imageCtx, polygon);
-          imageCtx.fill();
-        }
-        imageCtx.restore();
-      }
-
-      for (const layer of canvasDisplayLayers) {
-        if (layer.hidden) continue;
-        const cachedLayerData = layerDisplayData.get(layer.id);
-        const displaySize =
-          cachedLayerData?.displaySize ?? getLayerDisplaySize(layer);
-        const cachedMaskPoints = cachedLayerData?.maskPoints ?? null;
+        const p1 = orientPoint(
+          1,
+          0,
+          modelWidth,
+          modelHeight,
+          rotation,
+          flipX,
+          flipY,
+        );
+        const p2 = orientPoint(
+          0,
+          1,
+          modelWidth,
+          modelHeight,
+          rotation,
+          flipX,
+          flipY,
+        );
+        const a = p1.x - p0.x;
+        const b = p1.y - p0.y;
+        const c = p2.x - p0.x;
+        const d = p2.y - p0.y;
+        const e = p0.x;
+        const f = p0.y;
 
         imageCtx.save();
-        imageCtx.translate(layer.centerX, layer.centerY);
-        imageCtx.rotate((layer.rotation * Math.PI) / 180);
-        imageCtx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
-        imageCtx.globalAlpha = clamp(layer.opacity ?? 1, 0.05, 1);
-        imageCtx.filter = "none";
-
-        if (layer.kind === "free-line") {
-          const localMaskPoints =
-            cachedMaskPoints ?? getLayerMaskDisplayPoints(layer);
-          if (localMaskPoints?.length >= MIN_FREE_CUT_POINTS) {
-            const curveStrength = getFreeLineCurveStrength(layer);
-            const outlineWidth = Number.isFinite(layer.strokeWidth)
-              ? layer.strokeWidth
-              : DEFAULT_FREE_LINE_STROKE_WIDTH;
-            const fillOpacity = Number.isFinite(layer.fillOpacity)
-              ? layer.fillOpacity
-              : DEFAULT_FREE_LINE_FILL_OPACITY;
-            const baseLayerAlpha = imageCtx.globalAlpha;
-            imageCtx.fillStyle = layer.fillColor || DEFAULT_FREE_LINE_COLOR;
-            imageCtx.strokeStyle =
-              layer.strokeColor || layer.fillColor || DEFAULT_FREE_LINE_COLOR;
-            imageCtx.lineWidth = Math.max(1 / view.scale, outlineWidth);
-            traceSmoothClosedPath(imageCtx, localMaskPoints, curveStrength);
-            if (fillOpacity > 0) {
-              imageCtx.globalAlpha = baseLayerAlpha * fillOpacity;
-              imageCtx.fill();
-              imageCtx.globalAlpha = baseLayerAlpha;
-            }
-            if (outlineWidth > 0) imageCtx.stroke();
-          }
+        imageCtx.translate(view.x, view.y);
+        imageCtx.scale(view.scale, view.scale);
+        imageCtx.transform(a, b, c, d, e, f);
+        const processedXrayCanvas =
+          activeImageProcessingMode !== "normal"
+            ? processedXrayCanvasRef.current
+            : null;
+        const tonedSource = prepareImageTone(imageCtx, processedXrayCanvas || image, {
+          contrast, level, invert: invertImage,
+        });
+        imageCtx.imageSmoothingEnabled = true;
+        if (processedXrayCanvas) {
+          imageCtx.drawImage(tonedSource, 0, 0, modelWidth, modelHeight);
         } else {
-          const isImageBacked = isImageBackedLayerKind(layer.kind);
-          const srcX = isImageBacked ? layer.sourceX : sourceX + layer.sourceX;
-          const srcY = isImageBacked ? layer.sourceY : sourceY + layer.sourceY;
-          const rawSource = isImageBacked ? layer.image : image;
-          if (!rawSource) {
-            imageCtx.restore();
-            continue;
-          }
-          const sourceImage = isImageBacked
-            ? prepareImageTone(imageCtx, rawSource, getLayerTone(layer))
-            : rawSource;
-          const localMaskPoints =
-            cachedMaskPoints ?? getLayerMaskDisplayPoints(layer);
-          if (
-            localMaskPoints?.length >= MIN_FREE_CUT_POINTS &&
-            layer.kind !== "free-cut"
-          ) {
-            traceSmoothClosedPath(
-              imageCtx,
-              localMaskPoints,
-              getFreeLineCurveStrength(layer),
-            );
-            imageCtx.clip();
-          }
-          const sourceCutouts = cutLayers.filter(
-            (cutLayer) =>
-              cutLayer.kind === "free-cut" &&
-              cutLayer.cutMode === "real" &&
-              cutLayer.sourceLayerId === layer.id &&
-              Array.isArray(cutLayer.sourceCutoutPoints) &&
-              cutLayer.sourceCutoutPoints.length >= MIN_FREE_CUT_POINTS,
+          imageCtx.drawImage(
+            tonedSource,
+            sourceX,
+            sourceY,
+            sourceW,
+            sourceH,
+            0,
+            0,
+            modelWidth,
+            modelHeight,
           );
-          if (sourceCutouts.length > 0) {
-            const scaleX =
-              displaySize.width / Math.max(1, Number(layer.sourceWidth || 1));
-            const scaleY =
-              displaySize.height / Math.max(1, Number(layer.sourceHeight || 1));
-            imageCtx.beginPath();
-            imageCtx.rect(
-              -displaySize.width / 2,
-              -displaySize.height / 2,
-              displaySize.width,
-              displaySize.height,
-            );
-            for (const cutLayer of sourceCutouts) {
-              const polygon = cutLayer.sourceCutoutPoints;
-              imageCtx.moveTo(polygon[0].x * scaleX, polygon[0].y * scaleY);
-              for (let index = 1; index < polygon.length; index += 1) {
-                imageCtx.lineTo(
-                  polygon[index].x * scaleX,
-                  polygon[index].y * scaleY,
-                );
+        }
+
+        const baseCutoutPolygons = cutLayers.flatMap((layer) => {
+          if (editingRealCutPlan && isPlannerRealCutLayer(layer)) return [];
+          const alignmentPolygons =
+            !layer.hidden && Array.isArray(layer.alignmentMaskPolygons)
+              ? layer.alignmentMaskPolygons
+              : [];
+          const realCutPolygon =
+            layer.kind === "free-cut" &&
+            layer.cutMode === "real" &&
+            !layer.sourceLayerId &&
+            Array.isArray(layer.sourceCutoutPolygon)
+              ? [layer.sourceCutoutPolygon]
+              : [];
+          return [...alignmentPolygons, ...realCutPolygon];
+        });
+        if (baseCutoutPolygons.length > 0) {
+          imageCtx.save();
+          imageCtx.globalCompositeOperation = "destination-out";
+          imageCtx.globalAlpha = 1;
+          imageCtx.filter = "none";
+          imageCtx.fillStyle = "#000000";
+          for (const polygon of baseCutoutPolygons) {
+            if (!Array.isArray(polygon) || polygon.length < 3) continue;
+            tracePolygonPath(imageCtx, polygon);
+            imageCtx.fill();
+          }
+          imageCtx.restore();
+        }
+
+        for (const layer of canvasDisplayLayers) {
+          if (layer.hidden || (editingRealCutPlan && isPlannerRealCutLayer(layer)) || (plannerArtifactsActive && isSavedResectionHatch(layer))) continue;
+          const cachedLayerData = layerDisplayData.get(layer.id);
+          const displaySize =
+            cachedLayerData?.displaySize ?? getLayerDisplaySize(layer);
+          const cachedMaskPoints = cachedLayerData?.maskPoints ?? null;
+
+          imageCtx.save();
+          imageCtx.translate(layer.centerX, layer.centerY);
+          imageCtx.rotate((layer.rotation * Math.PI) / 180);
+          imageCtx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+          imageCtx.globalAlpha = clamp(layer.opacity ?? 1, 0.05, 1);
+          imageCtx.filter = "none";
+
+          if (layer.kind === "free-line") {
+            const localMaskPoints =
+              cachedMaskPoints ?? getLayerMaskDisplayPoints(layer);
+            if (localMaskPoints?.length >= MIN_FREE_CUT_POINTS) {
+              const curveStrength = getFreeLineCurveStrength(layer);
+              const outlineWidth = Number.isFinite(layer.strokeWidth)
+                ? layer.strokeWidth
+                : DEFAULT_FREE_LINE_STROKE_WIDTH;
+              const fillOpacity = Number.isFinite(layer.fillOpacity)
+                ? layer.fillOpacity
+                : DEFAULT_FREE_LINE_FILL_OPACITY;
+              const baseLayerAlpha = imageCtx.globalAlpha;
+              imageCtx.fillStyle = layer.fillColor || DEFAULT_FREE_LINE_COLOR;
+              imageCtx.strokeStyle =
+                layer.strokeColor || layer.fillColor || DEFAULT_FREE_LINE_COLOR;
+              imageCtx.lineWidth = Math.max(1 / view.scale, outlineWidth);
+              traceSmoothClosedPath(imageCtx, localMaskPoints, curveStrength);
+              if (fillOpacity > 0) {
+                imageCtx.globalAlpha = baseLayerAlpha * fillOpacity;
+                imageCtx.fill();
+                imageCtx.globalAlpha = baseLayerAlpha;
               }
-              imageCtx.closePath();
+              if (outlineWidth > 0) imageCtx.stroke();
             }
-            imageCtx.clip("evenodd");
-          }
-          const outlineImplant =
-            (layer.implantLibraryItemId === leftCupPresetItem.id && (layer.cupConfig?.mode ?? "3D") === "3D") ||
-            getThaFemoralItem(layer.implantLibraryItemId)?.type === "stem";
-          if (outlineImplant) {
-            imageCtx.shadowColor = "rgba(16, 30, 43, 0.9)";
-            imageCtx.shadowBlur = 3 * ratio;
-          }
-          const didDrawWarped = drawWarpedImageLayer(
-            imageCtx,
-            layer,
-            sourceImage,
-            srcX,
-            srcY,
-            layer.sourceWidth,
-            layer.sourceHeight,
-            displaySize.width,
-            displaySize.height,
-          );
-          if (!didDrawWarped) {
-            imageCtx.drawImage(
+          } else {
+            const isImageBacked = isImageBackedLayerKind(layer.kind);
+            const srcX = isImageBacked ? layer.sourceX : sourceX + layer.sourceX;
+            const srcY = isImageBacked ? layer.sourceY : sourceY + layer.sourceY;
+            const rawSource = isImageBacked ? layer.image : image;
+            if (!rawSource) {
+              imageCtx.restore();
+              continue;
+            }
+            const sourceImage = isImageBacked
+              ? prepareImageTone(imageCtx, rawSource, getLayerTone(layer))
+              : rawSource;
+            const localMaskPoints =
+              cachedMaskPoints ?? getLayerMaskDisplayPoints(layer);
+            if (
+              localMaskPoints?.length >= MIN_FREE_CUT_POINTS &&
+              layer.kind !== "free-cut"
+            ) {
+              traceSmoothClosedPath(
+                imageCtx,
+                localMaskPoints,
+                getFreeLineCurveStrength(layer),
+              );
+              imageCtx.clip();
+            }
+            const sourceCutouts = cutLayers.filter(
+              (cutLayer) =>
+                cutLayer.kind === "free-cut" &&
+                cutLayer.cutMode === "real" &&
+                cutLayer.sourceLayerId === layer.id &&
+                Array.isArray(cutLayer.sourceCutoutPoints) &&
+                cutLayer.sourceCutoutPoints.length >= MIN_FREE_CUT_POINTS,
+            );
+            if (sourceCutouts.length > 0) {
+              const scaleX =
+                displaySize.width / Math.max(1, Number(layer.sourceWidth || 1));
+              const scaleY =
+                displaySize.height / Math.max(1, Number(layer.sourceHeight || 1));
+              imageCtx.beginPath();
+              imageCtx.rect(
+                -displaySize.width / 2,
+                -displaySize.height / 2,
+                displaySize.width,
+                displaySize.height,
+              );
+              for (const cutLayer of sourceCutouts) {
+                const polygon = cutLayer.sourceCutoutPoints;
+                imageCtx.moveTo(polygon[0].x * scaleX, polygon[0].y * scaleY);
+                for (let index = 1; index < polygon.length; index += 1) {
+                  imageCtx.lineTo(
+                    polygon[index].x * scaleX,
+                    polygon[index].y * scaleY,
+                  );
+                }
+                imageCtx.closePath();
+              }
+              imageCtx.clip("evenodd");
+            }
+            const outlineImplant =
+              (layer.implantLibraryItemId === leftCupPresetItem.id && (layer.cupConfig?.mode ?? "3D") === "3D") ||
+              getThaFemoralItem(layer.implantLibraryItemId)?.type === "stem";
+            if (outlineImplant) {
+              imageCtx.shadowColor = "rgba(16, 30, 43, 0.9)";
+              imageCtx.shadowBlur = 3 * ratio;
+            }
+            const didDrawWarped = drawWarpedImageLayer(
+              imageCtx,
+              layer,
               sourceImage,
               srcX,
               srcY,
               layer.sourceWidth,
               layer.sourceHeight,
+              displaySize.width,
+              displaySize.height,
+            );
+            if (!didDrawWarped) {
+              imageCtx.drawImage(
+                sourceImage,
+                srcX,
+                srcY,
+                layer.sourceWidth,
+                layer.sourceHeight,
+                -displaySize.width / 2,
+                -displaySize.height / 2,
+                displaySize.width,
+                displaySize.height,
+              );
+            }
+          }
+
+          imageCtx.shadowBlur = 0;
+          imageCtx.shadowColor = "transparent";
+
+          if (!(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer)) &&
+            (selectedCutLayerIdsSet.has(layer.id) || planningGroupHighlight.has(planningObjectKey("layer", layer.id)))) {
+            const layerPalette = getLayerPalette(layer.id);
+            imageCtx.strokeStyle = layerPalette.border;
+            imageCtx.lineWidth = Math.max(
+              1 / view.scale,
+              layer.id === selectedCutLayerId ? 1.2 : 0.8,
+            );
+            imageCtx.setLineDash(
+              layer.id === selectedCutLayerId
+                ? [10 / view.scale, 6 / view.scale]
+                : [6 / view.scale, 5 / view.scale],
+            );
+            imageCtx.strokeRect(
               -displaySize.width / 2,
               -displaySize.height / 2,
               displaySize.width,
               displaySize.height,
             );
+            imageCtx.setLineDash([]);
           }
+          imageCtx.restore();
         }
 
-        imageCtx.shadowBlur = 0;
-        imageCtx.shadowColor = "transparent";
-
-        if (!(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(layer)) &&
-          (selectedCutLayerIdsSet.has(layer.id) || planningGroupHighlight.has(planningObjectKey("layer", layer.id)))) {
-          const layerPalette = getLayerPalette(layer.id);
-          imageCtx.strokeStyle = layerPalette.border;
-          imageCtx.lineWidth = Math.max(
-            1 / view.scale,
-            layer.id === selectedCutLayerId ? 1.2 : 0.8,
-          );
-          imageCtx.setLineDash(
-            layer.id === selectedCutLayerId
-              ? [10 / view.scale, 6 / view.scale]
-              : [6 / view.scale, 5 / view.scale],
-          );
-          imageCtx.strokeRect(
-            -displaySize.width / 2,
-            -displaySize.height / 2,
-            displaySize.width,
-            displaySize.height,
-          );
-          imageCtx.setLineDash([]);
-        }
+        imageCtx.filter = "none";
         imageCtx.restore();
       }
-
-      imageCtx.filter = "none";
-      imageCtx.restore();
+      if (!imagePreviewActive) imagePaintKeyRef.current = imagePaintKey;
     }
 
     overlayCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -11868,7 +12351,8 @@ export default function XrayCalibrationWorkspace({
     };
 
     for (const line of lines) {
-      if (line.hidden) continue;
+      if (line.hidden || (plannerArtifactsActive && line.resectionGuide) ||
+        (isPlanningLayout && planningProcedure==="tka" && line.tkaSourceId && (line.tkaAxisRole||line.tkaCutRole))) continue;
       const isSelected = line.id === selectedLineId || planningGroupHighlight.has(planningObjectKey("line", line.id));
       const isHalluxLine = Boolean(line.halluxValgusAnalysisId);
       const isHipLine = Boolean(line.pelvicAnalysisId) || HIP_RESULT_DEFINITIONS.some(
@@ -12493,7 +12977,7 @@ export default function XrayCalibrationWorkspace({
       overlayCtx.shadowBlur = 0;
       overlayCtx.setLineDash([]);
       overlayCtx.strokeStyle = "#34d399";
-      overlayCtx.lineWidth = 0.75;
+      overlayCtx.lineWidth = Math.max(0.5, item.strokeWidth || 2);
       overlayCtx.beginPath();
       overlayCtx.moveTo(knee.x, knee.y);
       overlayCtx.lineTo(tip.x, tip.y);
@@ -12509,11 +12993,12 @@ export default function XrayCalibrationWorkspace({
       }
       drawTag(overlayCtx, tip.x + 12, tip.y - 12,
         guide.angle === null ? "IM: sesuaikan" : `Valgus femur ${guide.angle.toFixed(1)}°`,
-        "#34d399", { fontSize: 9, paddingX: 4, paddingY: 2, bgOpacity: 0.6 });
+        "#34d399", { fontSize: 9, plainText: true });
       overlayCtx.restore();
     };
 
     for (const item of hkaSets) {
+      if (isPlanningLayout && planningProcedure === "tka") continue;
       if (item.hidden) continue;
       const measurement = getHkaMeasurementResult(item);
       const linkedAxesVisible = lines.some((line) => line.tkaSourceId === item.id && line.tkaAxisRole && !line.hidden);
@@ -12532,34 +13017,23 @@ export default function XrayCalibrationWorkspace({
       const color =
         lineColor === DEFAULT_HKA_LINE_COLOR ? "#00ffcc" : lineColor;
       if (item.mode === "knee-ap") {
-        const reference = buildKneeApReference(item, item.femoralOffsetDeg ?? 0);
-        if (!reference) continue;
-        const segments = [
-          [item.femoralProximal, item.femoralDistal, "#38bdf8"],
-          [item.tibialProximal, item.tibialDistal, "#34d399"],
-          [reference.hip, reference.knee, "#fbbf24"],
-          [reference.knee, reference.ankle, "#fbbf24"],
-          [item.femCondyleMedial, item.femCondyleLateral, "#f87171"],
-          [item.tibPlateauMedial, item.tibPlateauLateral, "#c084fc"],
-        ];
-        overlayCtx.save();
-        overlayCtx.setLineDash([]);
-        overlayCtx.lineWidth = Number.isFinite(item.strokeWidth) ? Math.max(0.5, item.strokeWidth) : 0.5;
-        for (const [a, b, stroke] of segments) {
-          const start = imageToScreenPoint(a.x, a.y);
-          const end = imageToScreenPoint(b.x, b.y);
-          overlayCtx.strokeStyle = stroke;
-          overlayCtx.beginPath();
-          overlayCtx.moveTo(start.x, start.y);
-          overlayCtx.lineTo(end.x, end.y);
-          overlayCtx.stroke();
-        }
+        const anatomicalPoints = {
+          fProx:item.femoralProximal,fDist:item.femoralDistal,
+          tProx:item.tibialProximal,tDist:item.tibialDistal,
+          fMed:item.femCondyleMedial,fLat:item.femCondyleLateral,
+          tMed:item.tibPlateauMedial,tLat:item.tibPlateauLateral,
+        };
+        drawNativeAnatomy(overlayCtx,anatomicalPoints,imageToScreenPoint,"femur",true,Math.max(0.5,item.strokeWidth || 2),true);
+        drawNativeAnatomy(overlayCtx,anatomicalPoints,imageToScreenPoint,"tibia",true,Math.max(0.5,item.strokeWidth || 2));
         if (isSelected) {
-          drawCleanHandleRings(getHkaPointEntries(item).map(({ point }) => ({
-            ...imageToScreenPoint(point.x, point.y), radius: isCoarsePointer ? 9 : 6,
-          })), color);
+          for (const { key, point } of getHkaPointEntries(item)) {
+            const palette = key.startsWith("fem") ? anatomyColors.femur : anatomyColors.tibia;
+            const markerColor = /Condyle|Plateau/.test(key) ? palette.joint : palette.axis;
+            drawCleanHandleRings([{
+              ...imageToScreenPoint(point.x, point.y), radius: isCoarsePointer ? 9 : 6,
+            }], markerColor);
+          }
         }
-        overlayCtx.restore();
         continue;
       }
       if (item.mode === "fta") {
@@ -12669,12 +13143,8 @@ export default function XrayCalibrationWorkspace({
           "Anatomikal / IM",
           color,
           {
-            bgOpacity: showExpandedInfo ? 0.72 : 0.34,
-            borderOpacity: showExpandedInfo ? 0.96 : 0.82,
+            plainText: true,
             fontSize: 9,
-            paddingX: 4,
-            paddingY: 2,
-            radius: 4,
           },
         );
         continue;
@@ -12709,11 +13179,11 @@ export default function XrayCalibrationWorkspace({
           : null;
         const baseStrokeWidth = Math.max(
           0.5,
-          Number.isFinite(item.strokeWidth) && item.strokeWidth !== DEFAULT_HKA_STROKE_WIDTH
+          Number.isFinite(item.strokeWidth)
             ? item.strokeWidth
             : 0.5,
         );
-        const strokeWidth = baseStrokeWidth + (isEmphasized ? 0.25 : 0);
+        const strokeWidth = baseStrokeWidth;
         const labelOffsetX = Number.isFinite(item.labelOffsetX)
           ? item.labelOffsetX
           : DEFAULT_HKA_LABEL_OFFSET_X;
@@ -12753,7 +13223,7 @@ export default function XrayCalibrationWorkspace({
 
         // Femoral mechanical axis
         overlayCtx.globalAlpha = !activeTkaFocus || ["mLDFA", "aHKA", "CPAK"].includes(activeTkaFocus) ? 1 : 0.12;
-        overlayCtx.strokeStyle = "#ffe600";
+        overlayCtx.strokeStyle = anatomyColors.femur.mechanical;
         overlayCtx.lineWidth = strokeWidth;
         overlayCtx.beginPath();
         overlayCtx.moveTo(jlaHip.x, jlaHip.y);
@@ -12762,7 +13232,7 @@ export default function XrayCalibrationWorkspace({
 
         // Tibial mechanical axis
         overlayCtx.globalAlpha = !activeTkaFocus || ["mMPTA", "aHKA", "CPAK"].includes(activeTkaFocus) ? 1 : 0.12;
-        overlayCtx.strokeStyle = "#00ffcc";
+        overlayCtx.strokeStyle = anatomyColors.tibia.mechanical;
         overlayCtx.lineWidth = strokeWidth;
         overlayCtx.beginPath();
         overlayCtx.moveTo(jlaKnee.x, jlaKnee.y);
@@ -12773,11 +13243,11 @@ export default function XrayCalibrationWorkspace({
         // against, so it stays visible whenever the item is drawn at all, not
         // only while selected; bumped past the thin 0.5px axis-line width so
         // it reads clearly at a glance instead of needing a tap first.
-        const referenceLineWidth = Math.max(strokeWidth, 1.6);
+        const referenceLineWidth = strokeWidth;
         if (!compactForResection && jlaMFC && jlaLFC) {
           overlayCtx.globalAlpha = !activeTkaFocus || ["mLDFA", "JLCA", "aHKA", "CPAK"].includes(activeTkaFocus) ? 1 : 0.12;
-          const condExt = jlaExtendLine(jlaMFC, jlaLFC, 24);
-          overlayCtx.strokeStyle = "#00b7ff";
+          const condExt = jlaExtendLine(jlaMFC, jlaLFC, 0);
+          overlayCtx.strokeStyle = anatomyColors.femur.joint;
           overlayCtx.lineWidth = referenceLineWidth;
           overlayCtx.setLineDash([]);
           overlayCtx.beginPath();
@@ -12791,8 +13261,8 @@ export default function XrayCalibrationWorkspace({
         // is measured against; same always-visible + bolder treatment.
         if (!compactForResection && jlaMTP && jlaLTP) {
           overlayCtx.globalAlpha = !activeTkaFocus || ["mMPTA", "JLCA", "aHKA", "CPAK"].includes(activeTkaFocus) ? 1 : 0.12;
-          const platExt = jlaExtendLine(jlaMTP, jlaLTP, 24);
-          overlayCtx.strokeStyle = "#00ffcc";
+          const platExt = jlaExtendLine(jlaMTP, jlaLTP, 0);
+          overlayCtx.strokeStyle = anatomyColors.tibia.joint;
           overlayCtx.lineWidth = referenceLineWidth;
           overlayCtx.setLineDash([]);
           overlayCtx.beginPath();
@@ -12800,6 +13270,25 @@ export default function XrayCalibrationWorkspace({
           overlayCtx.lineTo(platExt.b.x, platExt.b.y);
           overlayCtx.stroke();
           overlayCtx.setLineDash([]);
+        }
+
+        // Anatomical axes are shown only from registered shaft endpoints or
+        // the two endpoints of an explicitly edited anatomical axis line.
+        const shaftLine = bone => [...lines].reverse().find(line =>
+          line.tkaSourceId === item.id && line.tkaAxisRole === "anatomical" && line.tkaAxisBone === bone);
+        const fa=shaftLine("Femoral"),ta=shaftLine("Tibial");
+        const anatomyPoints={
+          fProx:fa?{x:fa.x1,y:fa.y1}:item.femoralProximal,
+          fDist:fa?{x:fa.x2,y:fa.y2}:item.femoralDistal,
+          tProx:ta?{x:ta.x1,y:ta.y1}:item.tibialProximal,
+          tDist:ta?{x:ta.x2,y:ta.y2}:item.tibialDistal,
+          fMed:item.femCondyleMedial,fLat:item.femCondyleLateral,
+          tMed:item.tibPlateauMedial,tLat:item.tibPlateauLateral,
+        };
+        overlayCtx.globalAlpha=1;
+        if(!compactForResection){
+          drawNativeAnatomy(overlayCtx,anatomyPoints,imageToScreenPoint,"femur",false,strokeWidth);
+          drawNativeAnatomy(overlayCtx,anatomyPoints,imageToScreenPoint,"tibia",false,strokeWidth);
         }
 
         // LDFA arc at femoral axis × condyle line intersection — always
@@ -12821,8 +13310,9 @@ export default function XrayCalibrationWorkspace({
               { x: ldfaV.x + cDir.x * 0.5, y: ldfaV.y + cDir.y * 0.5 },
               { x: ldfaV.x + fDir.x * 0.5, y: ldfaV.y + fDir.y * 0.5 },
               r,
-              "LDFA",
-              "#00b7ff",
+              "mLDFA",
+              anatomyColors.femur.joint,
+              strokeWidth,
             );
           }
         }
@@ -12852,8 +13342,9 @@ export default function XrayCalibrationWorkspace({
               { x: mptaV.x + pDir.x * 0.5, y: mptaV.y + pDir.y * 0.5 },
               { x: mptaV.x + tDir.x * 0.5, y: mptaV.y + tDir.y * 0.5 },
               r,
-              "MPTA",
-              "#00ffcc",
+              "mMPTA",
+              anatomyColors.tibia.joint,
+              strokeWidth,
             );
           }
         }
@@ -12872,6 +13363,7 @@ export default function XrayCalibrationWorkspace({
               20,
               "JLCA",
               "#e879f9",
+              strokeWidth,
             );
           }
         }
@@ -12883,27 +13375,27 @@ export default function XrayCalibrationWorkspace({
           const secondaryRadius = isCoarsePointer ? 8 : 5;
           drawCleanHandleRings(
             [{ ...jlaHip, radius: primaryRadius }],
-            "#ffe600",
+            anatomyColors.femur.mechanical,
           );
           drawCleanHandleRings(
             [{ ...jlaKnee, radius: primaryRadius }],
-            "#f97316",
+            "#F8FAFC",
           );
           drawCleanHandleRings(
             [{ ...jlaAnkle, radius: primaryRadius }],
-            "#00ffcc",
+            anatomyColors.tibia.mechanical,
           );
           drawCleanHandleRings(
             [jlaMFC, jlaLFC]
               .filter(Boolean)
               .map((point) => ({ ...point, radius: secondaryRadius })),
-            "#00b7ff",
+            anatomyColors.femur.joint,
           );
           drawCleanHandleRings(
             [jlaMTP, jlaLTP]
               .filter(Boolean)
               .map((point) => ({ ...point, radius: secondaryRadius })),
-            "#00ffcc",
+            anatomyColors.tibia.joint,
           );
         }
 
@@ -12914,14 +13406,7 @@ export default function XrayCalibrationWorkspace({
             Math.max(jlaKnee.y + labelOffsetY, isNativeMobileSimpleUi ? 58 : 0),
             getHkaCanvasLabelText(measurement, showExpandedInfo),
             color,
-            {
-              bgOpacity: showExpandedInfo ? 0.72 : 0.34,
-              borderOpacity: showExpandedInfo ? 0.96 : 0.82,
-              fontSize: 9,
-              paddingX: 4,
-              paddingY: 2,
-              radius: 4,
-            },
+            { plainText: true, fontSize: 10 },
           );
         }
         continue;
@@ -13091,12 +13576,8 @@ export default function XrayCalibrationWorkspace({
         getHkaCanvasLabelText(measurement, showExpandedInfo),
         color,
         {
-          bgOpacity: showExpandedInfo ? 0.72 : 0.34,
-          borderOpacity: showExpandedInfo ? 0.96 : 0.82,
+          plainText: true,
           fontSize: 9,
-          paddingX: 4,
-          paddingY: 2,
-          radius: 4,
         },
       );
     }
@@ -13426,7 +13907,7 @@ export default function XrayCalibrationWorkspace({
         selectionPulse?.type === "layer" &&
         selectionPulse.id === activeCutLayer.id;
       const corners = getLayerCorners(activeCutLayer);
-      const controlPoints = getLayerControlPoints(activeCutLayer);
+      const controlPoints = getLayerControlPoints(activeCutLayer,(isSavedResectionHatch(activeCutLayer)||isPlannerRealCutLayer(activeCutLayer))?40/view.scale:0);
       const edgePoints =
         activeCutLayer.lockScale || activeCutLayer.rotationPivot?.enabled
         ? []
@@ -13530,6 +14011,36 @@ export default function XrayCalibrationWorkspace({
           overlayCtx.stroke();
           overlayCtx.restore();
         }
+      }
+      if (isPlanningLayout && planningProcedure==="tka" && !plannerArtifactsActive &&
+        !activeCutLayer.rotationPivot?.enabled &&
+        (isSavedResectionHatch(activeCutLayer)||isPlannerRealCutLayer(activeCutLayer))) {
+        const center=imageToScreenPoint(activeCutLayer.centerX,activeCutLayer.centerY);
+        overlayCtx.save();
+        overlayCtx.translate(center.x,center.y);
+        overlayCtx.setLineDash([]);
+        overlayCtx.fillStyle="rgba(15,23,42,.90)";
+        overlayCtx.strokeStyle=activeCutLayer.resectionBone==="tibia"?"#f97316":activeCutLayer.resectionBone==="femur"?"#22c55e":"#22d3ee";
+        overlayCtx.lineWidth=2;
+        overlayCtx.beginPath();
+        overlayCtx.arc(0,0,isCoarsePointer?21:17,0,Math.PI*2);
+        overlayCtx.fill();
+        overlayCtx.stroke();
+        overlayCtx.strokeStyle="#f8fafc";
+        overlayCtx.lineWidth=2;
+        overlayCtx.lineCap="round";
+        overlayCtx.lineJoin="round";
+        for(let quarter=0;quarter<4;quarter++){
+          overlayCtx.rotate(Math.PI/2);
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(0,0);
+          overlayCtx.lineTo(10,0);
+          overlayCtx.moveTo(5,-4);
+          overlayCtx.lineTo(10,0);
+          overlayCtx.lineTo(5,4);
+          overlayCtx.stroke();
+        }
+        overlayCtx.restore();
       }
       const maskScreenPoints = getLayerMaskScreenPoints(activeCutLayer);
       if (maskScreenPoints) {
@@ -14537,7 +15048,42 @@ export default function XrayCalibrationWorkspace({
       overlayCtx.restore();
       drawTag(overlayCtx, rx + rw / 2, ry - 8, "Potong area ini", "#22d3ee");
     }
+    const copyImage = () => {
+        const buffer = coronalSplitBuffer.current ?? (coronalSplitBuffer.current = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(imageCanvas.width,imageCanvas.height) : document.createElement("canvas"));
+        if(buffer.width !== imageCanvas.width) buffer.width = imageCanvas.width;
+        if(buffer.height !== imageCanvas.height) buffer.height = imageCanvas.height;
+        const bufferCtx = buffer.getContext("2d");
+        bufferCtx.clearRect(0,0,buffer.width,buffer.height);
+        bufferCtx.drawImage(imageCanvas,0,0);
+        return buffer;
+    };
+    if (boneOpen && !coronalOpen && bonePreview) {
+      const buffer = copyImage();
+      imageCtx.save();
+      imageCtx.setTransform(ratio,0,0,ratio,0,0);
+      drawAlignedImage(imageCtx, buffer, bonePreview, imageToScreenPoint, viewport.width, viewport.height);
+      imageCtx.restore();
+      overlayCtx.clearRect(0,0,viewport.width,viewport.height);
+      drawAlignedOverlay(overlayCtx, bonePreview, imageToScreenPoint, bonePlan.lineWidth ?? 2);
+    } else if (boneOpen && !coronalOpen) boneOverlay(overlayCtx, bonePlan, boneScale, imageToScreenPoint, boneTab, boneSource);
+    if (coronalOpen) {
+      if (!coronal.showExisting || coronal.display === "split") overlayCtx.clearRect(0,0,viewport.width,viewport.height);
+      if (coronal.live && (coronal.preview || coronal.display === "split")) {
+        const buffer = copyImage();
+        imageCtx.save();
+        imageCtx.setTransform(ratio,0,0,ratio,0,0);
+        imageCtx.clearRect(0,0,viewport.width,viewport.height);
+        if (coronal.preview) coronal.paintImage(imageCtx,buffer);
+        else for(const x of [0,viewport.width/2]){
+          imageCtx.drawImage(buffer,0,0,buffer.width,buffer.height,x,viewport.height/4,viewport.width/2,viewport.height/2);
+        }
+        imageCtx.restore();
+      }
+      coronal.paint(overlayCtx);
+    }
   }, [
+    boneOpen, bonePlan, boneScale, boneTab, boneSource, editingRealCutPlan, plannerArtifactsActive,
+    coronalOpen, coronal.live, coronal.active, coronal.show, coronal.showExisting, coronal.display, coronal.lineWidth, coronal.placing, coronal.cutting, coronal.preview, bonePreview,
     activeSnapTarget,
     activeIntersectionAngleKey,
     activeHalluxFocus,
@@ -14777,6 +15323,7 @@ export default function XrayCalibrationWorkspace({
       nextCutLayerIdRef.current = 1;
       setHasExportedReport(false);
       setImage(nextImage);
+      setBoneTab(null);
       setPlanningOverlapChoices(null);
       setPlanningMultiSelection(null);
       setCropDraftPoints(null);
@@ -14896,6 +15443,7 @@ export default function XrayCalibrationWorkspace({
       implantViewMode = null,
       implantLibraryItemId = null,
       cupConfig,
+      tkaModelConfig,
       placement = null,
     }) => {
       if (!image || !modelWidth || !modelHeight) {
@@ -14928,6 +15476,7 @@ export default function XrayCalibrationWorkspace({
       }
 
       const shouldMatchBase = sizeMode === "match-base";
+      const isImageRegion = sizeMode === "image-region";
       let physicalTemplateSize = resolveTemplatePhysicalSize({
         physicalSize,
         physicalWidthMm,
@@ -14959,7 +15508,7 @@ export default function XrayCalibrationWorkspace({
       }
 
       const contentBounds =
-        shouldMatchBase || physicalTemplateSize
+        shouldMatchBase || isImageRegion || physicalTemplateSize
           ? null
           : getImageContentBounds(workingLayerImage);
       const srcX = contentBounds?.x || 0;
@@ -15008,7 +15557,7 @@ export default function XrayCalibrationWorkspace({
           )
         : null;
       const exactPhysicalScale =
-        implantLibraryItemId === leftCupPresetItem.id || placement?.knownScale;
+        implantLibraryItemId === leftCupPresetItem.id || implantLibraryItemId === tka3DItemId || placement?.knownScale;
       const toDisplayPixels = (millimeters, limit) => {
         const pixels = millimeters / mmPerPixel;
         return exactPhysicalScale ? pixels : clamp(pixels, 18, Math.max(18, limit * 3));
@@ -15072,8 +15621,8 @@ export default function XrayCalibrationWorkspace({
         sourceY: srcY,
         sourceWidth: srcW,
         sourceHeight: srcH,
-        displayWidth,
-        displayHeight,
+        displayWidth: isImageRegion ? placement.displayWidth : displayWidth,
+        displayHeight: isImageRegion ? placement.displayHeight : displayHeight,
         centerX: Number.isFinite(placement?.x) ? placement.x : modelWidth / 2,
         centerY: Number.isFinite(placement?.y) ? placement.y : modelHeight / 2,
         rotation: Number.isFinite(placement?.rotation) ? placement.rotation : 0,
@@ -15102,6 +15651,7 @@ export default function XrayCalibrationWorkspace({
         implantViewMode,
         implantLibraryItemId,
         cupConfig,
+      tkaModelConfig,
         tkaAutoImplantRole: placement?.tkaAutoImplantRole || null,
         tkaImplantBone: placement?.tkaImplantBone || null,
         tkaImplantSide: placement?.tkaImplantSide || null,
@@ -15155,7 +15705,7 @@ export default function XrayCalibrationWorkspace({
     ],
   );
 
-  const isCalibratedThaLayer = isThaModelLayer;
+  const isCalibratedThaLayer = (layer) => isThaModelLayer(layer) || layer.implantLibraryItemId === tka3DItemId;
 
   // Derived key: only changes when physical-scaling-relevant properties change on
   // image-backed layers.  Free-line / free-cut warp layers are excluded because
@@ -15578,6 +16128,67 @@ export default function XrayCalibrationWorkspace({
     );
   }, [activeIntersectionAngleKey, intersectionAngleQuadrants]);
 
+  const isolatePlanningLayer = useCallback(id=>{
+    const layer=cutLayers.find(item=>item.id===id);
+    if(!layer?.groupId)return false;
+    individualLayerRef.current=id;
+    setIndividualLayerId(id);
+    setPlanningMultiSelection(null);
+    selectLayerFromCanvas(id);
+    setMobileToolMode("move");
+    triggerSelectionPulse("layer",id);
+    setNotice("Edit individual: layer tetap dalam grup. Pilih grup atau klik layer pada daftar untuk kembali ke grup.");
+    return true;
+  },[cutLayers,selectLayerFromCanvas,triggerSelectionPulse]);
+
+  const beginLayerRotation = useCallback((layer,imagePoint,point,mobile=false)=>{
+    const groupRotation=getLayerGroupRotation(layer);
+    if(groupRotation?.blocked){
+      setHistoryPaused(false);
+      setNotice("Grup memiliki objek terkunci. Buka kunci atau klik dua kali untuk edit individual.");
+      return false;
+    }
+    if(groupRotation)selectLayerFromCanvas(layer.id,{includeGroup:true});
+    const center=groupRotation?.pivot??(layer.rotationPivot?.enabled?layer.rotationPivot:{x:layer.centerX,y:layer.centerY});
+    setHistoryPaused(true);
+    interactionRef.current={
+      mode:mobile?"mobile-rotate-cut-layer":"rotate-cut-layer",
+      layerId:layer.id,groupRotation,
+      centerX:center.x,centerY:center.y,
+      startPointerAngle:Math.atan2(imagePoint.y-center.y,imagePoint.x-center.x),
+      startRotation:Number(layer.rotation||0),startX:point.x,startY:point.y,
+    };
+    return true;
+  },[getLayerGroupRotation,selectLayerFromCanvas]);
+
+  const beginResectionLayerMove = useCallback((layer, start, fromPanel = false) => {
+    if (!layer || layer.rotationPivot?.enabled) return false;
+    const layerIds = getRelatedLayerIds(layer.id, {includeGroup:true});
+    if (!layerIds.length) return false;
+    setPlanningMultiSelection(null);
+    selectLayerFromCanvas(layer.id, {includeGroup:true});
+    setSelectedFreeLinePointIndex(null);
+    setPlanningOverlapChoices(null);
+    setMobileCanvasMode("edit");
+    setMobileToolMode("move");
+    clearMobileHandleAssist();
+    clearMobilePlanningGuideHandleAssist();
+    if (layer.hidden) setCutLayers(previous=>previous.map(item=>item.id===layer.id?{...item,hidden:false}:item));
+    setHistoryPaused(true);
+    interactionRef.current = {
+      mode:"move-cut-layer",
+      resectionPanelDrag:fromPanel,
+      layerIds,
+      startImageX:start.x,
+      startImageY:start.y,
+      origins:layerIds.map(id=>{
+        const item=cutLayers.find(candidate=>candidate.id===id);
+        return {layerId:id,originCenterX:Number(item.centerX),originCenterY:Number(item.centerY)};
+      }),
+    };
+    return true;
+  }, [getRelatedLayerIds, selectLayerFromCanvas, clearMobileHandleAssist, clearMobilePlanningGuideHandleAssist, cutLayers]);
+
   const handlePointerDown = useCallback(
     (event, replayOverlapPress = false) => {
       if (!image) return;
@@ -15639,6 +16250,24 @@ export default function XrayCalibrationWorkspace({
       }
 
       if (event.button !== 0) return;
+
+      if (isPlanningLayout && planningProcedure==="tka" && !plannerArtifactsActive && tool==="pan" &&
+        mobileToolMode==="move" && !(isTouchLikePointer&&isMobileViewport&&mobileGesturePointersRef.current.size>0) && !cropToolActive && !showCupAssessment && !centerLockPlacementLayerIds.length &&
+        !isAdditiveLayerSelection && !event.altKey && selectedCutLayer && !selectedCutLayer.hidden &&
+        (isSavedResectionHatch(selectedCutLayer)||isPlannerRealCutLayer(selectedCutLayer)) &&
+        isLayerMoveTarget(imagePoint,selectedCutLayer,view.scale,{thin:isSavedResectionHatch(selectedCutLayer),touch:isTouchLikePointer}) &&
+        (!findCutLayerHandle(imagePoint)||Math.hypot(imagePoint.x-selectedCutLayer.centerX,imagePoint.y-selectedCutLayer.centerY)*view.scale<=8)) {
+        if(isTouchLikePointer&&isMobileViewport) {
+          trackMobileGesturePointer(event.pointerId,point);
+          clearMobileLongPress();
+          if(consumeMobileDoubleTap(point)){
+            clearMobileGesturePointers();
+            if(!isolatePlanningLayer(selectedCutLayer.id))fitImageToViewport();
+            return;
+          }
+        }
+        if(beginResectionLayerMove(selectedCutLayer,imagePoint))return;
+      }
 
       setPlanningOverlapChoices(null);
       const canPickOverlap =
@@ -16025,6 +16654,8 @@ export default function XrayCalibrationWorkspace({
         ) {
           clearMobileGesturePointers();
           interactionRef.current = { mode: null, startX: 0, startY: 0 };
+          const layerId=findCutLayerByPoint(imagePoint);
+          if(layerId!=null&&isolatePlanningLayer(layerId))return;
           fitImageToViewport();
           setNotice("Zoom canvas di-reset.");
           return;
@@ -16065,6 +16696,7 @@ export default function XrayCalibrationWorkspace({
               setHistoryPaused(true);
               interactionRef.current = {
                 mode: "layer-gesture",
+                groupRotation:getLayerGroupRotation(gestureTargetLayer),
                 layerIds: gestureLayerIds,
                 startCenterImageX: gestureImagePoint.x,
                 startCenterImageY: gestureImagePoint.y,
@@ -17150,23 +17782,7 @@ export default function XrayCalibrationWorkspace({
           }
           setHistoryPaused(true);
           if (isRotateHandle) {
-            const rotateCenterX = targetLayer.rotationPivot?.enabled
-              ? targetLayer.rotationPivot.x
-              : targetLayer.centerX;
-            const rotateCenterY = targetLayer.rotationPivot?.enabled
-              ? targetLayer.rotationPivot.y
-              : targetLayer.centerY;
-            interactionRef.current = {
-              mode: "rotate-cut-layer",
-              layerId: targetLayer.id,
-              centerX: rotateCenterX,
-              centerY: rotateCenterY,
-              startPointerAngle: Math.atan2(
-                imagePoint.y - rotateCenterY,
-                imagePoint.x - rotateCenterX,
-              ),
-              startRotation: Number(targetLayer.rotation || 0),
-            };
+            beginLayerRotation(targetLayer,imagePoint,point);
             return;
           }
           interactionRef.current = {
@@ -17245,14 +17861,7 @@ export default function XrayCalibrationWorkspace({
               return;
             }
             setHistoryPaused(true);
-            interactionRef.current = {
-              mode: "mobile-rotate-cut-layer",
-              layerId: targetLayer.id,
-              startX: point.x,
-              startY: point.y,
-              startRotation: Number(targetLayer.rotation || 0),
-            };
-            setNotice(
+            if(beginLayerRotation(targetLayer,imagePoint,point,true))setNotice(
               "Putar layer aktif. Geser kiri/kanan untuk rotasi halus.",
             );
             return;
@@ -18012,23 +18621,7 @@ export default function XrayCalibrationWorkspace({
         if (tool === "pan") {
           setHistoryPaused(true);
           if (isRotateHandle) {
-            const rotateCenterX = targetLayer.rotationPivot?.enabled
-              ? targetLayer.rotationPivot.x
-              : targetLayer.centerX;
-            const rotateCenterY = targetLayer.rotationPivot?.enabled
-              ? targetLayer.rotationPivot.y
-              : targetLayer.centerY;
-            interactionRef.current = {
-              mode: "rotate-cut-layer",
-              layerId: targetLayer.id,
-              centerX: rotateCenterX,
-              centerY: rotateCenterY,
-              startPointerAngle: Math.atan2(
-                imagePoint.y - rotateCenterY,
-                imagePoint.x - rotateCenterX,
-              ),
-              startRotation: Number(targetLayer.rotation || 0),
-            };
+            beginLayerRotation(targetLayer,imagePoint,point);
           } else {
             interactionRef.current = {
               mode: "resize-cut-layer",
@@ -18113,14 +18706,7 @@ export default function XrayCalibrationWorkspace({
               return;
             }
             setHistoryPaused(true);
-            interactionRef.current = {
-              mode: "mobile-rotate-cut-layer",
-              layerId: targetLayer.id,
-              startX: point.x,
-              startY: point.y,
-              startRotation: Number(targetLayer.rotation || 0),
-            };
-            setNotice(
+            if(beginLayerRotation(targetLayer,imagePoint,point,true))setNotice(
               "Putar layer aktif. Geser kiri/kanan untuk rotasi halus.",
             );
             return;
@@ -19198,6 +19784,12 @@ export default function XrayCalibrationWorkspace({
     },
     [
       isPlanningLayout,
+      planningProcedure,
+      plannerArtifactsActive,
+      beginResectionLayerMove,
+      beginLayerRotation,
+      getLayerGroupRotation,
+      isolatePlanningLayer,
       distanceToPlanningGuide,
       hideSavedCalibrationLine,
       isPointInCutLayer,
@@ -19638,11 +20230,16 @@ export default function XrayCalibrationWorkspace({
           Number.isFinite(startDistance) && startDistance > 0
             ? clamp(gestureSnapshot.distance / startDistance, 0.08, 8)
             : 1;
+        const groupRotation=interactionRef.current.groupRotation;
         const rotationDeltaDeg =
-          Number.isFinite(startAngle) && Number.isFinite(gestureSnapshot.angle)
+          !groupRotation?.blocked && Number.isFinite(startAngle) && Number.isFinite(gestureSnapshot.angle)
             ? ((gestureSnapshot.angle - startAngle) * 180) / Math.PI
             : 0;
 
+        if(groupRotation&&!groupRotation.blocked){
+          applyLayerGroupRotation(groupRotation,rotationDeltaDeg,true,{dx,dy,scale:scaleFactor});
+          return;
+        }
         scheduleCutLayersUpdate((prev) =>
           prev.map((layer) => {
             if (!layerIds.includes(layer.id)) return layer;
@@ -20258,6 +20855,7 @@ export default function XrayCalibrationWorkspace({
           const sources = planningObjectCollections[kind].filter((item) => ids.includes(item.id));
           if ((kind === "line" && sources.some((item) => lockedLineIds.has(item.id))) ||
               (kind === "guide" && sources.some((item) => item.locked))) return false;
+          if(kind==="layer"&&ids.length===1&&individualLayerRef.current===ids[0])return false;
           const groupIds = new Set(sources.map((item) => item.groupId).filter(Boolean));
           if (!groupIds.size) return false;
 
@@ -20312,7 +20910,7 @@ export default function XrayCalibrationWorkspace({
         if (!interactionRef.current.groupLineOrigins) {
           const groupIds = new Set(
             cutLayers
-              .filter((layer) => layerIds.includes(layer.id) && layer.groupId)
+              .filter((layer) => layerIds.includes(layer.id) && layer.groupId && individualLayerRef.current!==layer.id)
               .map((layer) => layer.groupId),
           );
           interactionRef.current.groupLineOrigins = lines
@@ -20337,9 +20935,9 @@ export default function XrayCalibrationWorkspace({
             if (layer.rotationPivot?.enabled) return layer;
             const origin = origins.find((item) => item.layerId === layer.id);
             const nextCenterX =
-              Number(origin?.originCenterX || layer.centerX || 0) + dx;
+              Number(origin?.originCenterX ?? layer.centerX ?? 0) + dx;
             const nextCenterY =
-              Number(origin?.originCenterY || layer.centerY || 0) + dy;
+              Number(origin?.originCenterY ?? layer.centerY ?? 0) + dy;
             if (
               Object.is(layer.centerX, nextCenterX) &&
               Object.is(layer.centerY, nextCenterY)
@@ -20664,6 +21262,10 @@ export default function XrayCalibrationWorkspace({
           return;
         }
         interactionRef.current.lastRotation = nextRotation;
+        if(interactionRef.current.groupRotation){
+          applyLayerGroupRotation(interactionRef.current.groupRotation,deltaDeg,true);
+          return;
+        }
         scheduleCutLayersUpdate((prev) =>
           prev.map((layer) =>
             layer.id === layerId
@@ -20722,6 +21324,10 @@ export default function XrayCalibrationWorkspace({
           return;
         }
         interactionRef.current.lastRotation = nextRotation;
+        if(interactionRef.current.groupRotation){
+          applyLayerGroupRotation(interactionRef.current.groupRotation,deltaDeg,true);
+          return;
+        }
         scheduleCutLayersUpdate((prev) =>
           prev.map((layer) =>
             layer.id === layerId
@@ -21200,6 +21806,7 @@ export default function XrayCalibrationWorkspace({
       scheduleCirclesUpdate,
       scheduleCropDraftPointsUpdate,
       scheduleCutLayersUpdate,
+      applyLayerGroupRotation,
       scheduleHkaUpdate,
       scheduleLinesUpdate,
       schedulePlanningGuidesUpdate,
@@ -21579,6 +22186,25 @@ export default function XrayCalibrationWorkspace({
       cutLayers,
     ],
   );
+
+  const dragResectionLayerFromPanel = useCallback((id, phase, event) => {
+    const rect=overlayCanvasRef.current?.getBoundingClientRect();
+    if(phase==="start"){
+      const layer=cutLayers.find(item=>item.id===id);
+      if(!rect||!layer||layer.rotationPivot?.enabled||plannerArtifactsActive)return false;
+      handleToolChange("pan");
+      interactionCanvasRectRef.current=rect;
+      interactionStartedAtRef.current=Date.now();
+      if(!beginResectionLayerMove(layer,{x:layer.centerX,y:layer.centerY},true))return false;
+      setNotice("Geser layer ke posisi yang diinginkan, termasuk area di luar foto.");
+    }
+    if(!interactionRef.current.resectionPanelDrag)return false;
+    // Keep the fragment recoverable inside the visible workspace. The X-ray itself is not a drag boundary.
+    if(rect && phase!=="cancel" && event.clientX>=rect.left && event.clientX<=rect.right &&
+      event.clientY>=rect.top && event.clientY<=rect.bottom)handlePointerMove(event);
+    if(phase==="end"||phase==="cancel") handlePointerUp(event);
+    return true;
+  }, [cutLayers, plannerArtifactsActive, handleToolChange, beginResectionLayerMove, handlePointerMove, handlePointerUp]);
 
   const handleTouchFallbackEnd = useCallback(
     (event) => {
@@ -25158,6 +25784,22 @@ export default function XrayCalibrationWorkspace({
     });
     if (!outCanvas) return;
 
+    if (boneOpen && bonePlan?.confirmed) {
+      const ctx = outCanvas.getContext("2d");
+      const mode = bonePlan.angularRedistribution?.mode || "off";
+      const size = Math.max(12, Math.round(outCanvas.width / 95));
+      ctx.save();
+      ctx.resetTransform();
+      ctx.fillStyle = "#071326";
+      ctx.fillRect(0, outCanvas.height - size * 2, outCanvas.width, size * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "600 " + size + "px system-ui";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      ctx.fillText("Zakzav v4 · AP lokal · " + mode + " · Simulasi eksperimental, tanpa rekomendasi klinis", size, outCanvas.height - size, outCanvas.width - 2 * size);
+      ctx.restore();
+    }
+
     try {
       outCanvas.toBlob((blob) => {
         if (!blob) {
@@ -25180,6 +25822,7 @@ export default function XrayCalibrationWorkspace({
       );
     }
   }, [
+    boneOpen, bonePlan,
     createReportCanvasSnapshot,
     focusCalibrationStep,
     hasCalibration,
@@ -27398,9 +28041,9 @@ export default function XrayCalibrationWorkspace({
       "left"
         ? "L"
         : "R";
-    const entries = lines.map((line) => ({
+    const entries = lines.filter(line=>planningProcedure!=="tka"||!line.tkaSourceId||!(line.tkaAxisRole||line.tkaCutRole)).map((line) => ({
       id: `line:${line.id}`,
-      landmarkGroup: line.pelvicAnalysisId ? "hip" : line.halluxValgusAnalysisId ? "foot" : null,
+      landmarkGroup: line.resectionGuide ? "tka" : line.pelvicAnalysisId ? "hip" : line.halluxValgusAnalysisId ? "foot" : null,
       name: line.name || `${lineTypeLabel(line.type)} #${line.id}`,
       metric:
         line.metric ||
@@ -27490,7 +28133,7 @@ export default function XrayCalibrationWorkspace({
         lineLengthPx: Number(guide.lineLengthPx || 0),
       });
     });
-    hkaSets
+    (planningProcedure === "tka" ? [] : hkaSets)
       .slice()
       .reverse()
       .forEach((hka) => {
@@ -27637,23 +28280,10 @@ export default function XrayCalibrationWorkspace({
         metric: "FVA",
       });
     }
-    if (planningProcedure === "tka" && tkaResectionPlan) {
-      [
-        ["mFCL", "Medial femoral cut", tkaResectionPlan.femoral.medialMm],
-        ["lFCL", "Lateral femoral cut", tkaResectionPlan.femoral.lateralMm],
-        ["mTCL", "Medial tibial cut", tkaResectionPlan.tibial.medialMm],
-        ["lTCL", "Lateral tibial cut", tkaResectionPlan.tibial.lateralMm],
-      ].forEach(([metric, name, value]) =>
-        entries.push({
-          id: `tka-plan:${metric}`,
-          landmarkGroup: "tka",
-          metric,
-          name,
-          unit: "mm",
-          value,
-          side: planningSession.side,
-        }),
-      );
+    if (planningProcedure === "tka") {
+      for (const row of primaryCoronalMetrics) entries.push({
+        ...row,id:"coronal:"+row.metric,name:row.metric+" · "+row.label,landmarkGroup:"tka",side:kneeSession.side,
+      });
     }
     return entries;
   }, [
@@ -27678,9 +28308,10 @@ export default function XrayCalibrationWorkspace({
     canvasCup,
     planningProcedure,
     planningSession.side,
-    tkaResectionPlan,
+    primaryCoronalMetrics,
+    kneeSession.side,
   ]);
-  const updatePlanningSession = (next) => {
+  const updatePlanningSession = (next, {imageModeOnly=false} = {}) => {
     const changedTkaMode = next.tkaImageMode !== planningSession.tkaImageMode;
     const changedSide = next.side !== planningSession.side;
     if (planningProcedure === "tka" && (changedTkaMode || changedSide)) {
@@ -27696,7 +28327,9 @@ export default function XrayCalibrationWorkspace({
     }
     setPlanningSessions((current) => ({
       ...current,
-      [planningProcedure]: next,
+      [planningProcedure]: imageModeOnly
+        ? {...current[planningProcedure],tkaImageMode:next.tkaImageMode}
+        : next,
     }));
     if (next.side) {
       setCanvasAnatomySide(next.side);
@@ -27789,6 +28422,14 @@ export default function XrayCalibrationWorkspace({
       if (cupCanvasCommit.current && !await cupCanvasCommit.current) {
         setNotice("Orientasi Cup belum diterapkan. Coba lagi sebelum menyimpan proyek.");
         return;
+      }
+      if (tkaRenderTask.current) {
+        if (!await tkaRenderTask.current) return;
+      } else if (tkaOrientationDraft?.id === selectedCutLayer?.id && selectedCutLayer?.tkaModelConfig) {
+        const saved = normalizeTkaModelConfig(selectedCutLayer.tkaModelConfig);
+        const changes = tkaOrientationDraft.values;
+        if (Object.entries(changes).some(([key, value]) => saved[key] !== value) &&
+          !await commitTkaPreview(selectedCutLayer, changes)) return;
       }
       const payload = await latestStemActions.current.buildProject();
       const url = URL.createObjectURL(
@@ -27960,6 +28601,7 @@ export default function XrayCalibrationWorkspace({
       if (!applyMainImageToWorkspace({ nextImage, nextImageName: PRACTICE_IMAGE_NAME })) return;
       setMainImageSrc(src);
       setHasTemporaryMainImage(true);
+      void saveImageToIDB(src,PRACTICE_IMAGE_NAME);
       setPlanningProcedure("tka");
       setPlanningSessions((current) => ({
         ...current,
@@ -28014,11 +28656,36 @@ export default function XrayCalibrationWorkspace({
       const implant = getLeftCupImplant(renderConfig);
       const { imageSrc, footprintMm } = await renderLeftCupPreset(renderConfig);
       const { image: layerImage } = await loadImageFromCandidates([imageSrc]);
+      const priorCup = normalizeLeftCupConfig(sourceLayer?.cupConfig);
+      const geometryChanged = ["size", "inclination", "anteversion", "mode"].some((key) => priorCup[key] !== config[key]);
+      const linkedLiners = shellOnly ? cutLayers.filter((layer) =>
+        layer.implantLibraryItemId === "tha-v5-liner" && layer.thaCupId === layerId &&
+        (geometryChanged || !layer.name?.includes(`Ø${config.size} mm`))) : [];
+      const updates = new Map(await Promise.all(linkedLiners.map(async (liner) => {
+        const settings = getThaAssemblySettings(liner, cutLayers);
+        const linerAngle = settings?.liner ?? priorCup.liner;
+        const projection = await renderLeftCupPreset({
+          ...config, liner: linerAngle, lipRotation: settings?.lipRotation ?? priorCup.lipRotation,
+          showLiner: true, explodedMm: 0,
+        }, true);
+        const { image } = await loadImageFromCandidates([projection.imageSrc]);
+        return [liner.id, {
+          name: `Liner 3D · Ø${config.size} mm · ${linerAngle}°`,
+          image, imageSrc: projection.imageSrc,
+          sourceX: 0, sourceY: 0, sourceWidth: image.naturalWidth, sourceHeight: image.naturalHeight,
+          displayWidth: projection.footprintMm / mmPerPixel, displayHeight: projection.footprintMm / mmPerPixel,
+          physicalWidthMm: projection.footprintMm, physicalHeightMm: projection.footprintMm,
+          physicalSizeLabel: `${projection.footprintMm} x ${projection.footprintMm} mm`,
+          autoScaleFromCalibration: true, rulerPxPerMm: null,
+        }];
+      })));
+
       if (layerId !== null) {
         if (!cutLayers.some((layer) => layer.id === layerId && layer.implantLibraryItemId === implant.id)) return false;
         const width = layerImage.naturalWidth;
         const height = layerImage.naturalHeight;
         flushSync(() => setCutLayers((layers) => layers.map((layer) => {
+          if (updates.has(layer.id) && layer.thaCupId === layerId) return { ...layer, ...updates.get(layer.id) };
           if (layer.id !== layerId || layer.implantLibraryItemId !== implant.id) return layer;
           const previousLabel = getLeftCupImplant(shellOnly ? { ...layer.cupConfig, showLiner: false } : layer.cupConfig).label;
           const name = layer.name?.startsWith(previousLabel)
@@ -28390,8 +29057,79 @@ export default function XrayCalibrationWorkspace({
       : layer));
   }
 
+  const renderTkaModelLayer = async (config, id) => {
+    if (!image || !hasCalibration || planningProcedure !== "tka") return false;
+    try {
+      const asset = await renderTkaModelAssembly(config);
+      const { image: layerImage } = await loadImageFromCandidates([asset.imageSrc]);
+      const itemConfig = normalizeTkaModelConfig(config);
+      const name = tkaModelName(itemConfig);
+      if (id != null) {
+        if (!cutLayers.some((layer) => layer.id === id && layer.implantLibraryItemId === tka3DItemId)) return false;
+        flushSync(() => setCutLayers((layers) => layers.map((layer) => layer.id === id && layer.implantLibraryItemId === tka3DItemId
+          ? { ...layer, name, tkaModelConfig: itemConfig, image: layerImage, imageSrc: asset.imageSrc,
+              sourceX: 0, sourceY: 0, sourceWidth: layerImage.naturalWidth, sourceHeight: layerImage.naturalHeight,
+              physicalWidthMm: asset.footprintMm, physicalHeightMm: asset.footprintMm,
+              displayWidth: asset.footprintMm / mmPerPixel, displayHeight: asset.footprintMm / mmPerPixel,
+              autoScaleFromCalibration: true, rulerPxPerMm: null }
+          : layer)));
+        setNotice("Komponen TKA 3D diperbarui.");
+        return true;
+      }
+      return addImageAsWorkspaceLayer({
+        layerImage, imageSrc: asset.imageSrc, name, implantLibraryItemId: tka3DItemId, tkaModelConfig: itemConfig,
+        physicalWidthMm: asset.footprintMm, physicalHeightMm: asset.footprintMm, autoScaleFromCalibration: true,
+        placement: { knownScale: true, lockScale: true, opacity: 1 },
+        noticeText: "Set TKA 3D ditambahkan ke kanvas.",
+      });
+    } catch {
+      setNotice("Model TKA 3D gagal dimuat.");
+      return false;
+    }
+  };
+
+  async function applyTkaModel(config, id) {
+    if (tkaRenderTask.current) return false;
+    setTkaModelBusy(true);
+    const task = renderTkaModelLayer(config, id);
+    tkaRenderTask.current = task;
+    try {
+      return await task;
+    } finally {
+      tkaRenderTask.current = null;
+      setTkaModelBusy(false);
+      setTkaOrientationDraft(null);
+    }
+  }
+
+  const updateTkaPreview = (id, values) => {
+    setTkaOrientationDraft((previous) => {
+      if (!values) return previous?.id === id ? null : previous;
+      const current = previous?.id === id ? previous.values : null;
+      return { id, values: { ...current, ...values } };
+    });
+  };
+  const commitTkaPreview = (layer, values) => applyTkaModel({
+    ...layer.tkaModelConfig,
+    ...(tkaOrientationDraft?.id === layer.id ? tkaOrientationDraft.values : null),
+    ...values,
+  }, layer.id);
+
+  const canvasTkaLayer = isPlanningLayout && planningProcedure === "tka" && hasCalibration &&
+    selectedCutLayer?.tkaModelConfig && !selectedCutLayer.hidden ? selectedCutLayer : null;
+  const canvasTkaCenter = canvasTkaLayer && imageToScreenPoint(canvasTkaLayer.centerX, canvasTkaLayer.centerY);
+  const tkaRingVisible = canvasTkaCenter && canvasTkaCenter.x >= 0 && canvasTkaCenter.x <= viewport.width &&
+    canvasTkaCenter.y >= 0 && canvasTkaCenter.y <= viewport.height;
+
   const planningActions = {
     openPracticeImage,
+    applyTkaModel,
+    tkaModelBusy,
+    tkaOrientationDraft,
+    tkaMotion,
+    updateTkaMotion,
+    updateTkaPreview,
+    commitTkaPreview,
     moveThaModelsByScreen,
     setThaMoveDragging: setHistoryPaused,
     addLeftCupPreset,
@@ -28929,136 +29667,25 @@ export default function XrayCalibrationWorkspace({
           }),
         )
     : [];
+  const coronalGuideCase=coronal.live || primaryCoronalCase;
+  const liveCoronalProgress=coronalLandmarkProgress(coronalGuideCase,coronalGuideCase?.mode??coronalSeed.mode);
   const planningAnalysisTools =
     planningProcedure === "tka"
-      ? [
-          {
-            id: "knee-ap",
-            label: "AP Knee (foto pendek)",
-            icon: DraftingCompass,
-            required: true,
-            action: () => startPlanningHka("knee-ap"),
-            ...planningHkaGuideState("knee-ap"),
-            complete: sideHkaSets.some((item) => item.mode === "knee-ap" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation)),
-            instruction: "Pilih titik hanya pada AP. Axis mekanikal estimasi, bukan HKA terukur.",
-            guideView: "ap_tka_knee",
-            guideSide: planningSession.side,
-            points: ["Dua pusat shaft femur", "Dua pusat shaft tibia", "Kondilus dan plateau medial/lateral"],
-          },
-          {
-            id: "hka",
-            label: "Mechanical Axis",
-            icon: Target,
-            action: () => startPlanningHka("full"),
-            ...planningHkaGuideState("full"),
-            complete: sideHkaSets.some(
-              (item) => (item.mode || "full") === "full" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation),
-            ),
-            instruction:
-              "Tandai CFH, CK, lalu CA.",
-            guideView: "ap_tka_long_leg",
-            guideSide: planningSession.side,
-            points: [
-              "Pusat kepala femur",
-              "Pusat lutut / intercondylar notch",
-              "Pusat ankle / talar dome",
-            ],
-          },
-          {
-            id: "jla",
-            label: "Kine Line",
-            icon: DraftingCompass,
-            action: () => startPlanningHka("jla"),
-            available: Boolean(completedMechanicalAxis),
-            progress: completedMechanicalAxis
-              ? "3 axis point digunakan ulang"
-              : "Selesaikan Mechanical Axis",
-            ...planningHkaGuideState("jla"),
-            complete: sideHkaSets.some((item) => item.mode === "jla" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation)),
-            instruction:
-              "Gunakan CFH/CK/CA; tambah MFC, LFC, MTP, LTP.",
-            guideView: "ap_tka_long_leg",
-            guideSide: planningSession.side,
-            highlightId: "femCondyleMedial",
-            points: [
-              "Kondilus femur medial dan lateral",
-              "Plateau tibia medial dan lateral",
-              "Pastikan joint line melintasi kedua landmark",
-            ],
-          },
-          {
-            id: "fta",
-            required: false,
-            label: "FTA",
-            icon: PencilLine,
-            action: () => startPlanningHka("fta"),
-            ...planningHkaGuideState("fta"),
-            complete: sideHkaSets.some((item) => item.mode === "fta" && Number.isFinite(getHkaMeasurementResult(item).absoluteDeviation)),
-            instruction: "Tandai Fem2, notch, Tib1 4 cm, dan Tib1 10 cm.",
-            guideView: "ap_tka_long_leg",
-            guideSide: planningSession.side,
-            points: [
-              "Dua titik pada sumbu anatomi femur",
-              "Pusat sendi lutut",
-              "Dua titik pada sumbu anatomi tibia",
-            ],
-          },
-          {
-            id: "axis",
-            required: false,
-            label: "Anatomical Axis",
-            icon: Target,
-            action: () => handleToolChange("axisBuilder"),
-            ...(tool === "axisBuilder"
-              ? {
-                  active: true,
-                  pointCount: draftAxisBuilderPoints.length,
-                  backPoint: () => backPlanningDraftPoint("axis"),
-                  onFocusPoint: (index) => focusGuidePoint("axisBuilder", index),
-                  activePoint:
-                    draftAxisBuilderPoints.length < 2
-                      ? `Segmen proksimal: titik ${draftAxisBuilderPoints.length + 1} dari 2`
-                      : `Segmen distal: titik ${Math.min(2, draftAxisBuilderPoints.length - 1)} dari 2`,
-                  liveProgress: planningGuideProgress(
-                    draftAxisBuilderPoints.length,
-                    4,
-                  ),
-                }
-              : {}),
-            complete: sideLines.some((item) => item.type === "axis"),
-            instruction:
-              "Tandai 2 titik kanal proksimal dan 2 distal.",
-            guideSteps: [
-              {
-                id: "axis-proximal-1",
-                shortLabel: "P1",
-                label: "Titik kanal proksimal pertama",
-              },
-              {
-                id: "axis-proximal-2",
-                shortLabel: "P2",
-                label: "Titik kanal proksimal kedua",
-              },
-              {
-                id: "axis-distal-1",
-                shortLabel: "D1",
-                label: "Titik kanal distal pertama",
-              },
-              {
-                id: "axis-distal-2",
-                shortLabel: "D2",
-                label: "Titik kanal distal kedua",
-              },
-            ],
-            guideView: "ap_tka_long_leg",
-            highlightId: "femoral_neck_center",
-            points: [
-              "Titik tengah kanal pada bagian proksimal",
-              "Titik tengah kanal pada bagian distal",
-              "Garis harus mengikuti pusat shaft femur",
-            ],
-          },
-        ].filter((item) => planningSession.tkaImageMode === "ap" ? item.id === "knee-ap" : item.id !== "knee-ap")
+      ? [{
+          id:"coronal",
+          label:"Coronal Alignment",
+          icon:DraftingCompass,
+          required:true,
+          available:Boolean(image&&kneeSession.side),
+          action:()=>openCoronalPlanner("Titik"),
+          active:coronalOpen,
+          complete:primaryCoronalProgress.complete,
+          instruction:"Korteks medial/lateral, pusat shaft, dan joint line dalam satu wizard.",
+          progress:`${primaryCoronalProgress.current}/${primaryCoronalProgress.total} titik`,
+          guideSteps:liveCoronalProgress.keys.map(key=>({id:key,label:KEY_LABEL[key],shortLabel:KEY_LABEL[key],side:kneeSession.side})),
+          liveProgress:{current:liveCoronalProgress.current,total:liveCoronalProgress.total},
+          activePoint: coronal.live ? KEY_HINT[coronal.active] : null,
+        }]
       : planningProcedure === "foot"
         ? [
             {
@@ -46172,6 +46799,21 @@ export default function XrayCalibrationWorkspace({
           className={`advanced-canvas-stage order-1 flex min-h-0 flex-col overflow-hidden p-0 lg:order-2 lg:p-1 ${SOFT_PANEL_CLASS}`}
         >
           <PlanningWorkspace
+            openBone={() => { if(coronalOpen) persistPlannerArtifacts("coronal"); coronal.close(); handleToolChange("pan"); setSelectedCutLayerId(null); setSelectedCutLayerExtraIds([]); setBoneTab("Setup"); }}
+            openCoronal={openCoronalPlanner}
+            coronalActive={coronalOpen}
+            coronalPanel={coronalOpen ? <CoronalPanel initialTab={coronalInitialTab} onModeChange={mode=>updatePlanningSession({...kneeSession,tkaImageMode:mode==="ap"?"ap":"long-leg"},{imageModeOnly:true})} control={{...coronal,close:()=>{persistPlannerArtifacts("coronal");coronal.close();}}} onExportPng={exportCoronalPng} onCreateResectionLayer={selection=>addResectionLayers(selection,"coronal")} onRealCut={mode=>createPlannerRealCut("coronal",mode)} hasRealCut={hasPlannerRealCut} onSavedResectionVisibility={setSavedResectionVisibility} onResection={continueToResection} onCalibrate={calibrateFromCoronal}/> : null}
+            bonePanel={boneOpen ? (
+              <BonePanel key={boneKey} plan={bonePlan || initialPlan(modelWidth, modelHeight, kneeSession.side === "left", longLeg)}
+                tab={bonePlan?.confirmed ? boneTab : "Setup"} setTab={stage=>{if(stage===null)persistPlannerArtifacts("bone");setBoneTab(stage);}} save={saveBone}
+                scale={boneScale} width={modelWidth} height={modelHeight} side={kneeSession.side}
+                long={longLeg} flip={flipX} undo={undoHistory} redo={redoHistory}
+                choose={(side, long) => { setBoneTab("Setup"); updatePlanningSession({ ...kneeSession, side, tkaImageMode: long ? "long-leg" : "ap" }); }}
+                calibrate={() => { setBoneTab(null); setSimpleCalibrationModalOpen(true); }}
+                source={boneSource} saveLocal={savePlanningLocally} png={exportReportPng} createResectionLayer={selection=>addResectionLayers(selection,"bone")}
+                aligned={boneAligned} preview={bonePreview?.mode || false} setPreview={setBonePreviewing} onRealCut={mode=>createPlannerRealCut("bone",mode)} hasRealCut={hasPlannerRealCut} onSavedResectionVisibility={setSavedResectionVisibility}
+              />
+            ) : null}
             enabled={isPlanningLayout}
             navigationRequest={caseNavigationRequest}
             procedure={planningProcedure}
@@ -46200,14 +46842,11 @@ export default function XrayCalibrationWorkspace({
             analysisTools={planningAnalysisTools}
             onHipWizardStartChoice={chooseHipWizardStart}
             openHipGuideSignal={hipGuideOpenSignal}
-            analysisResults={planningProcedure === "tka" ? tkaResults : planningProcedure === "hip" ? hipResults : halluxResults}
-            focusedAnalysisMetric={planningProcedure === "tka" ? activeTkaFocus : planningProcedure === "hip" ? activeHipFocus : activeHalluxFocus}
+            analysisResults={planningProcedure === "tka" ? primaryCoronalMetrics.filter(row=>row.unit==="deg") : planningProcedure === "hip" ? hipResults : halluxResults}
+            focusedAnalysisMetric={planningProcedure === "tka" ? null : planningProcedure === "hip" ? activeHipFocus : activeHalluxFocus}
             onFocusAnalysisMetric={(metric) => {
               if (planningProcedure === "tka") {
-                setFocusedTkaResult((current) => current === metric ? null : metric);
-                setHkaSets((previous) => previous.map((item) =>
-                  item.id === activeTkaJointAngles?.id ? { ...item, hidden: false } : item,
-                ));
+                openCoronalPlanner("Hasil");
               } else if (planningProcedure === "hip") {
                 setFocusedHipResult((current) => current === metric ? null : metric);
               } else {
@@ -46246,18 +46885,7 @@ export default function XrayCalibrationWorkspace({
                   >
                     {tool === "editHkaHandle" ? "Edit HKA Points aktif — ketuk untuk selesai" : "Edit HKA Points (geser titik)"}
                   </button>
-                  <CoronalPlannerLauncher
-                    seed={{
-                      mode: planningSession.tkaImageMode === "ap" ? "ap" : "long",
-                      side: String(planningSession.side).toLowerCase() === "left" ? "L" : "R",
-                      src: image?.currentSrc || image?.src || null,
-                      width: imageWidth,
-                      height: imageHeight,
-                      rawLandmarks: hkaSets.find((item) => item.id === activeTkaJointAngles?.id) || null,
-                      mmPerPixel: hasCalibration ? mmPerPixel : null,
-                      cropped: Boolean(cropRect),
-                    }}
-                  />
+                  <CoronalPlannerLauncher onOpen={openCoronalPlanner} disabled={!image || !kneeSession.side}/>
                   <PlanningCorrectionControls
                     modes={[
                       { key: "valgusCut", label: "Distal Femoral Cut" },
@@ -46510,6 +47138,7 @@ export default function XrayCalibrationWorkspace({
                 centerY: layer?.centerY,
                 implantLibraryItem: placedImplantItems.get(row.id),
                 cupConfig: layer?.implantLibraryItemId === leftCupPresetItem.id ? normalizeLeftCupConfig(layer.cupConfig) : null,
+                tkaModelConfig: layer?.tkaModelConfig,
                 cupLinerSeparate: Boolean(layer?.cupLinerSeparate),
                 physicalWidthMm: layer?.physicalWidthMm,
                 displayWidthPx: layer?.displayWidth,
@@ -46517,7 +47146,13 @@ export default function XrayCalibrationWorkspace({
                 hidden: Boolean(layer?.hidden),
                 locked: Boolean(layer?.lockScale),
                 rotationLocked: Boolean(layer?.lockRotation),
-                kind: layer?.kind === "free-cut" ? "crop" : "implant",
+                kind: isSavedResectionHatch(layer) ? "hatch" : layer?.kind === "free-cut" ? "crop" : "implant",
+                resectionBone: layer?.resectionBone || (isSavedResectionHatch(layer) || isPlannerRealCutLayer(layer)
+                  ? (layer.name?.includes("Femur + Tibia") ? "combined" : layer.name?.includes("Femur") ? "femur" : layer.name?.includes("Tibia") ? "tibia" : null)
+                  : null),
+                resectionScope: layer?.resectionScope,
+                groupId: layer?.groupId,
+                isRealCut: isPlannerRealCutLayer(layer),
                 opacityValue: Number(layer?.opacity ?? 1),
                 contrastValue: clamp(Number(layer?.contrast ?? 100), 10, 300),
                 levelValue: clamp(Number(layer?.level ?? 100), 10, 300),
@@ -46566,15 +47201,31 @@ export default function XrayCalibrationWorkspace({
                         ? `hka:${selectedHkaId}:`
                         : null
             }
+            individualLayerId={individualLayerId}
+            onIsolateLayer={isolatePlanningLayer}
             onSelectLayer={(id) => {
+              individualLayerRef.current=null;
+              setIndividualLayerId(null);
               setPlanningMultiSelection(null);
-              selectLayerFromCanvas(id);
+              const layer=cutLayers.find(item=>item.id===id);
+              if(layer&&(isSavedResectionHatch(layer)||isPlannerRealCutLayer(layer))){
+                handleToolChange("pan");
+                setMobileCanvasMode("edit");
+                setMobileToolMode("move");
+              }
+              selectLayerFromCanvas(id,{includeGroup:true});
             }}
+            onDragResectionLayer={dragResectionLayerFromPanel}
             onScaleLayer={scaleSelectedLayerBy}
             onMoveLayer={moveCutLayerInStack}
             onDuplicateLayer={() => duplicateSelectedCutLayer()}
             onUpdateLayer={(id, patch) => {
               const layer = cutLayers.find((item) => item.id === id);
+              if ("rotation" in patch && layer && rotateLayerGroupBy(layer,Number(patch.rotation)-Number(layer.rotation||0))) {
+                const {rotation,...remaining}=patch;
+                if(!Object.keys(remaining).length)return;
+                patch=remaining;
+              }
               if ("rotation" in patch && layer?.lockRotation) {
                 setNotice(
                   `Sudut ${Math.round(Number(layer.rotation || 0))}° terkunci. Buka Lock Sudut dulu.`,
@@ -46612,9 +47263,8 @@ export default function XrayCalibrationWorkspace({
             onOpenAdvancedUi={onOpenAdvancedUi}
             onToggleDarkMode={toggleDarkMode}
             accountControl={<LogoutButton variant="header" />}
-            alignmentPlan={
-              planningProcedure === "tka" ? tkaResectionPlan || automaticTkaResectionPlan : null
-            }
+            alignmentPlan={null}
+            coronalSummary={primaryCoronalCase ? {progress:primaryCoronalProgress,metrics:primaryCoronalMetrics} : null}
             alignmentCutInvalid={Boolean(automaticTkaResectionPlan && !tkaResectionPlan)}
             alignmentPreviewBusy={tkaCutPending}
             onCreateAlignmentPreview={createTkaNormalAlignmentPreview}
@@ -47231,6 +47881,7 @@ export default function XrayCalibrationWorkspace({
               >
                 {selectedCutLayer &&
                 selectedLayerToolbarAnchor &&
+                !canvasTkaLayer &&
                 !(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(selectedCutLayer)) &&
                 !(
                   selectedCutLayer.kind === "free-line" &&
@@ -53674,6 +54325,22 @@ export default function XrayCalibrationWorkspace({
                     onCommit={(values) => queueStemOrientation(canvasFemoralGroup.id, values)}
                   />
                 )}
+                {tkaRingVisible && (
+                  <PlanningImplantCanvasRings
+                    key={`tka-${canvasTkaLayer.id}`}
+                    label="TKA"
+                    rings={tkaModelOrientationAxes}
+                    center={canvasTkaCenter}
+                    radius={clamp(45 / mmPerPixel * view.scale + 20, 58, 135)}
+                    values={{ ...normalizeTkaModelConfig(canvasTkaLayer.tkaModelConfig), ...(tkaOrientationDraft?.id === canvasTkaLayer.id ? tkaOrientationDraft.values : null) }}
+                    busy={tkaModelBusy || canvasTkaLayer.lockRotation}
+                    onPreview={(values) => updateTkaPreview(canvasTkaLayer.id, values)}
+                    onCommit={(values) => {
+                      updateTkaPreview(canvasTkaLayer.id, values);
+                      return commitTkaPreview(canvasTkaLayer, values);
+                    }}
+                  />
+                )}
                 <canvas
                   ref={imageCanvasRef}
                   aria-hidden="true"
@@ -53706,11 +54373,12 @@ export default function XrayCalibrationWorkspace({
                     transform: "translate3d(0, 0, 0)",
                     transformOrigin: "0 0",
                   }}
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerCancel={handleTouchFallbackEnd}
-                  onPointerLeave={handleCanvasPointerLeave}
+                  onPointerDown={e => (coronalOpen && coronal.pointer(e, "start")) || bonePointer(e, "start") || handlePointerDown(e)}
+                  onPointerMove={e => (coronalOpen && coronal.pointer(e, "move")) || bonePointer(e, "move") || handleCanvasPointerMove(e)}
+                  onPointerUp={e => (coronalOpen && coronal.pointer(e, "end")) || bonePointer(e, "end") || handlePointerUp(e)}
+                  onPointerCancel={e => (coronalOpen && coronal.pointer(e, "end")) || bonePointer(e, "end") || handleTouchFallbackEnd(e)}
+                  onLostPointerCapture={e => (coronalOpen && coronal.pointer(e, "end")) || bonePointer(e, "end")}
+                  onPointerLeave={e => { if (!boneDrag.current && !coronal.drag.current) handleCanvasPointerLeave(e); }}
                   onTouchEnd={handleTouchFallbackEnd}
                   onTouchCancel={handleTouchFallbackEnd}
                   onContextMenu={(event) => event.preventDefault()}
@@ -53720,9 +54388,15 @@ export default function XrayCalibrationWorkspace({
                       x: event.clientX - rect.left,
                       y: event.clientY - rect.top,
                     };
-                    const handleHit = findClosestHandle(
-                      screenToImagePoint(screenPoint.x, screenPoint.y),
-                    );
+                    const imagePoint=screenToImagePoint(screenPoint.x,screenPoint.y);
+                    const layerId=findCutLayerByPoint(imagePoint) ??
+                      (selectedCutLayer?.groupId&&!selectedCutLayer.hidden&&isLayerMoveTarget(imagePoint,selectedCutLayer,view.scale)?selectedCutLayer.id:null);
+                    if(isPlanningLayout&&!plannerArtifactsActive&&tool==="pan"&&layerId!=null&&isolatePlanningLayer(layerId)){
+                      event.preventDefault();
+                      event.stopPropagation();
+                      return;
+                    }
+                    const handleHit = findClosestHandle(imagePoint);
                     if (handleHit && !isLineLocked(handleHit.lineId)) {
                       event.preventDefault();
                       event.stopPropagation();

@@ -1,11 +1,20 @@
 import { loadCupScrews, loadModel, paths, renderCup } from "./projection.js";
 
+import { projectTkaModelAssembly } from "./tka-model-assembly.js";
+
 const edge = 410;
 const center = { x: 205, y: 165 };
 const canvas = new OffscreenCanvas(edge, edge);
 
-self.onmessage = async ({ data: { id, seated, cup, settings } }) => {
+self.onmessage = async ({ data: { id, seated, cup, settings, tka } }) => {
   try {
+    if (tka) {
+      const footprintMm = await projectTkaModelAssembly(canvas, tka, 1.5);
+      const image = canvas.transferToImageBitmap();
+      self.postMessage({ id, seated, image, widthMm: footprintMm, heightMm: footprintMm }, [image]);
+      return;
+    }
+
     const cupOnly = !settings;
     const projection = cupOnly ? cup : { ...cup, liner: settings.liner, lipRotation: settings.lipRotation, showLiner: true, opacity: 1, explodedMm: 0 };
     const cupPaths = paths({ ...projection, size: Math.min(projection.size, 60) }, "/models/zakzav-cup");

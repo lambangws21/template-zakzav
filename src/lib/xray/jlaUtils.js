@@ -21,7 +21,7 @@ export function jlaLineIntersect(p1, p2, p3, p4) {
   return { x: p1.x + t * d1x, y: p1.y + t * d1y };
 }
 
-export function jlaDrawAngleArc(ctx, vertex, ptA, ptB, radius, label, color) {
+export function jlaDrawAngleArc(ctx, vertex, ptA, ptB, radius, label, color, lineWidth = 1.6) {
   if (!vertex || !ptA || !ptB) return;
   const angleA = Math.atan2(ptA.y - vertex.y, ptA.x - vertex.x);
   const angleB = Math.atan2(ptB.y - vertex.y, ptB.x - vertex.x);
@@ -30,7 +30,7 @@ export function jlaDrawAngleArc(ctx, vertex, ptA, ptB, radius, label, color) {
   while (diff < -Math.PI) diff += 2 * Math.PI;
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = lineWidth;
   ctx.setLineDash([]);
   ctx.globalAlpha = 0.72;
   ctx.beginPath();

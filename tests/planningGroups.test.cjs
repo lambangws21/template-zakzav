@@ -103,3 +103,37 @@ test("the log lists mixed groups once and keeps names from project metadata", as
   );
   assert.deepEqual(normalizePlanningGroupNames(undefined), {});
 });
+
+test("a resection fragment and its saved cutting lines can be pulled beyond the X-ray", async () => {
+  const {capturePlanningGroup,boundPlanningGroupDelta,translatePlanningGroupItem}=await import("../src/lib/xray/planningGroups.js");
+  const layer={id:1,groupId:"cut",centerX:60,centerY:50};
+  const line={id:2,groupId:"cut",resectionGuide:"left-ap:femur:cut",x1:45,y1:50,x2:75,y2:50};
+  const origins=capturePlanningGroup({layer:[layer],line:[line],angle:[],circle:[],guide:[]},new Set(["cut"]),new Set());
+  const delta=boundPlanningGroupDelta(origins,100,-70,100,100);
+  assert.deepEqual(delta,{dx:100,dy:-70});
+  assert.equal(translatePlanningGroupItem("layer",layer,layer,delta.dx,delta.dy).centerX,160);
+  assert.equal(translatePlanningGroupItem("line",line,line,delta.dx,delta.dy).x2,175);
+});
+
+test("rigid group rotation turns bone, hatch and cutting line around one shared pivot",async()=>{
+  const {capturePlanningGroupRotation,rotatePlanningGroupItem}=await import("../src/lib/xray/planningGroups.js");
+  const femur={id:1,groupId:"g",centerX:10,centerY:20,rotation:5};
+  const tibia={id:2,groupId:"g",centerX:30,centerY:20,rotation:10};
+  const line={id:3,groupId:"g",x1:10,y1:20,x2:30,y2:20,resectionGuide:"left-ap:femur:cut"};
+  const collections={layer:[femur,tibia],line:[line],angle:[],circle:[],guide:[]};
+  const plan=capturePlanningGroupRotation(collections,"g",new Set());
+  assert.deepEqual(plan.pivot,{x:20,y:20});
+  const a=rotatePlanningGroupItem("layer",femur,femur,plan.pivot,90);
+  const b=rotatePlanningGroupItem("layer",tibia,tibia,plan.pivot,90);
+  assert.equal(a.centerX,20);
+  assert.equal(a.centerY,10);
+  assert.equal(b.centerX,20);
+  assert.equal(b.centerY,30);
+  assert.equal(a.rotation,95);
+  assert.equal(b.rotation,100);
+  const turned=rotatePlanningGroupItem("line",line,line,plan.pivot,90);
+  assert.equal(turned.x1,20);
+  assert.equal(turned.y2,30);
+  assert.equal(capturePlanningGroupRotation(collections,"g",new Set([3])).blocked,true);
+  assert.equal(capturePlanningGroupRotation({...collections,layer:[femur,{...tibia,lockRotation:true}]},"g",new Set()).blocked,true);
+});
