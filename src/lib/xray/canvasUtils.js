@@ -107,6 +107,16 @@ export function drawTag(ctx, x, y, text, color, options = {}) {
   ctx.font = `${fontSize}px Inter, sans-serif`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
+  if (options.plainText) {
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#020617";
+    ctx.shadowBlur = 3;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = textOpacity;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+    return;
+  }
   const textMetrics = ctx.measureText(text);
   const width = textMetrics.width + paddingX * 2;
   const height = fontSize + paddingY * 2 + 4;

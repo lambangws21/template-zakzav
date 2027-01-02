@@ -2,7 +2,7 @@ export const TKA_PLANNING_REFERENCE = {
   fullLabel: "Bicondylar Knee Planning",
   workflow: [
     { title: "Setup & Body Side" },
-    { title: "Landmarks & Axis Analysis" },
+    { title: "Coronal Alignment" },
     { title: "Resection Planning" },
     { title: "Femoral & Tibial Components" },
     { title: "Implant Kit" },

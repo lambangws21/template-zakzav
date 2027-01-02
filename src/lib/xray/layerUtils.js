@@ -74,6 +74,13 @@ export function imagePointToLayerCanvasPoint(imgPt, layer) {
 }
 
 
+/** Return the same extra-selection array until a selected layer is actually removed. */
+export function reconcileLayerSelection(validIds, primaryId, extraIds) {
+  const id = primaryId !== null && !validIds.has(primaryId) ? null : primaryId;
+  const validExtras = id === null ? [] : extraIds.filter(extraId => extraId !== id && validIds.has(extraId));
+  return { primaryId: id, extraIds: validExtras.length === extraIds.length ? extraIds : validExtras };
+}
+
 export function getLayerDisplaySize(layer) {
   return {
     width: layer.displayWidth || layer.sourceWidth,
@@ -81,6 +88,19 @@ export function getLayerDisplaySize(layer) {
   };
 }
 
+
+/** Keep a selected thin snapshot easy to grab at any zoom, in rotated layer coordinates. */
+export function isLayerMoveTarget(point, layer, scale, { thin = false, touch = false } = {}) {
+  const local = toLayerLocal(point, layer);
+  const zoom = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const radius = (touch ? 26 : 20) / zoom;
+  if (Math.hypot(local.x, local.y) <= radius) return true;
+  if (!thin) return false;
+  const { width, height } = getLayerDisplaySize(layer);
+  const padding = (touch ? 11 : 7) / zoom;
+  return Math.abs(local.x) <= width / 2 + padding &&
+    Math.abs(local.y) <= Math.max(height / 2 + padding, radius);
+}
 
 export function resizeLayerByFactor(layer, factor, modelWidth, modelHeight) {
   if (layer.lockScale || !Number.isFinite(factor) || factor <= 0) return layer;
@@ -358,11 +378,11 @@ export function reorderLayerStack(layers, layerIds, placement) {
 }
 
 
-export function getLayerControlPoints(layer) {
+export function getLayerControlPoints(layer, minimumRotateOffset = 0) {
   const size = getLayerDisplaySize(layer);
   const halfW = size.width / 2;
   const halfH = size.height / 2;
-  const rotateOffset = Math.max(30, Math.min(54, halfH * 0.24 + 18));
+  const rotateOffset = Math.max(minimumRotateOffset, 30, Math.min(54, halfH * 0.24 + 18));
   const points = [
     { key: "tl", x: -halfW, y: -halfH, type: "corner" },
     { key: "tm", x: 0, y: -halfH, type: "edge" },

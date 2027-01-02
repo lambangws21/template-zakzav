@@ -149,3 +149,25 @@
   inset: 0;
   margin: auto;
 }
+
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .zc-settings-host .zc-settings-dialog,
+  .zc-settings-host .zc-settings-dialog[data-centered="true"] {
+    position: fixed;
+    inset: auto 8px max(8px, env(safe-area-inset-bottom)) 8px;
+    width: auto;
+    max-width: 460px;
+    max-height: min(84dvh, calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    margin: 0 auto;
+    border-radius: 14px;
+    font-size: 14px;
+  }
+  .zc-settings-dialog > form { max-height: inherit; overflow: hidden; }
+  .zc-settings-host :is(.zc-settings-header,.zc-settings-footer) { padding: 10px 12px; }
+  .zc-settings-host .zc-settings-header h2 { font-size: 16px; }
+  .zc-settings-host .zc-settings-body { flex: 1 1 auto; padding: 12px; overflow-y: auto; }
+  .zc-settings-host .zc-settings-footer { flex-wrap: wrap; }
+  .zc-settings-host .zc-settings-footer button { flex: 1 1 110px; }
+  .zc-settings-host .zc-settings-dialog :is(button, select) { min-height: 44px; }
+  .zc-settings-host .zc-settings-dialog :is(select, input:not([type="range"]):not([type="checkbox"])) { font-size: 16px; }
+}

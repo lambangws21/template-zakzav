@@ -29,6 +29,34 @@ export function normalizeViewportState(nextViewport, fallback = { x: 0, y: 0, sc
 }
 
 
+// Preserve the image point at the viewport centre when docked panels resize it.
+// A view that was fitted continues to fit; an intentional zoom is retained.
+export function reframePlanningViewport(view, previous, next, imageSize, inset = 18) {
+  if (!previous?.width || !previous?.height || !next?.width || !next?.height ||
+      !imageSize?.width || !imageSize?.height) return view;
+  const current = normalizeViewportState(view);
+  const fit = (viewport) => {
+    const width = Math.max(80, viewport.width - inset * 2);
+    const height = Math.max(80, viewport.height - inset * 2);
+    const scale = clamp(Math.min(width / imageSize.width, height / imageSize.height), 0.1, 1);
+    return {
+      scale,
+      x: inset + (width - imageSize.width * scale) / 2,
+      y: inset + (height - imageSize.height * scale) / 2,
+    };
+  };
+  const oldFit = fit(previous);
+  if (Math.abs(current.scale - oldFit.scale) < 0.002 &&
+      Math.abs(current.x - oldFit.x) < 3 && Math.abs(current.y - oldFit.y) < 3) {
+    return fit(next);
+  }
+  return {
+    ...current,
+    x: current.x + (next.width - previous.width) / 2,
+    y: current.y + (next.height - previous.height) / 2,
+  };
+}
+
 export function withViewportPanAliases(viewportState) {
   const normalized = normalizeViewportState(viewportState);
   return {

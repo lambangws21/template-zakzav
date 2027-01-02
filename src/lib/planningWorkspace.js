@@ -37,6 +37,11 @@ export function completePlanningStep(session, step, nextStep = step + 1) {
 
 export const PLANNING_METRICS = {
   tka: [
+    ["aLDFA", "deg", "Sudut sumbu anatomis dan garis sendi distal femur"],
+    ["aMPTA", "deg", "Sudut sumbu anatomis dan garis sendi proksimal tibia"],
+    ["aTFA", "deg", "Sudut relatif sumbu anatomis femur dan tibia"],
+    ["VCA", "deg", "Sudut koreksi valgus femoral; perkiraan pada AP Knee"],
+    ["HKA", "deg", "Sudut hip-knee-ankle terukur pada Long Leg"],
     ["mTFA", "deg", "Mechanical tibiofemoral angle (mFA-mTA)"],
     ["aHKA", "deg", "Arithmetic HKA (CPAK) dari JLA: MPTA - LDFA, estimasi HKA dari pengukuran sendi lutut saja (bukan HKA penuh hip-knee-ankle)"],
     ["FVA", "deg", "Femoral valgus angle between anatomical and mechanical axes"],
@@ -111,6 +116,47 @@ export function resolvePlanningRows(procedure, session, measurements) {
         ? session.initial.values[key] : null,
     };
   });
+}
+
+export function planningMeasurementName(row) {
+  return row.name || ({
+    mFCL: "Femur medial", lFCL: "Femur lateral",
+    mTCL: "Tibia medial", lTCL: "Tibia lateral",
+  }[row.key] ?? row.key);
+}
+
+export function matchesPlanningMeasurement(row, query) {
+  const name = planningMeasurementName(row);
+  const status = row.estimated ? "Estimasi perkiraan" : "";
+  const searchable = `${row.key} ${name} ${row.detail || ""} ${status}`.toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every((term) => searchable.includes(term));
+}
+
+export function isPlanningMeasurementSelected(row, selectedId) {
+  return Boolean(selectedId && (row.sourceId === selectedId ||
+    (selectedId.startsWith("hka:") && row.sourceId?.startsWith(selectedId + ":"))));
+}
+
+// Keep the log concise while retaining all measurements in the underlying session.
+export function selectPlanningLogRows(rows, procedure, selectedId, editedKey) {
+  const measured = rows.filter((row) => Number.isFinite(row.value));
+  const keys = new Set(measured.filter((row) => !row.estimated).map((row) => row.key));
+  const mechanical = measured.some((row) =>
+    ["HKA", "mLDFA", "mMPTA"].includes(row.key) && !row.estimated);
+  const priorities = procedure === "tka"
+    ? [
+        mechanical ? (keys.has("mLDFA") ? "mLDFA" : "aLDFA") : "aLDFA",
+        mechanical ? (keys.has("mMPTA") ? "mMPTA" : "aMPTA") : "aMPTA",
+        mechanical && keys.has("HKA") ? "HKA" : "aTFA", "VCA", "JLCA",
+      ]
+    : procedure === "hip"
+      ? ["LLD", "FO L", "FO R", "Cup Inclination", "Cup Anteversion"]
+      : ["HVA", "IMA", "DMAA"];
+  const core = priorities.map((key) => measured.find((row) => row.key === key)).filter(Boolean);
+  const visible = core.length ? core : measured.slice(0, 4);
+  const edited = measured.find((row) => row.key === editedKey);
+  const selected = measured.find((row) => isPlanningMeasurementSelected(row, selectedId));
+  return [...new Set([...visible, edited, selected].filter(Boolean))];
 }
 
 export function capturePlanningInitial(rows) {

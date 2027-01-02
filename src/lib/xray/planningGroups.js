@@ -46,6 +46,8 @@ export function capturePlanningGroup(collections, groupIds, lockedLineIds) {
 export function boundPlanningGroupDelta(origins, dx, dy, width, height) {
   for (const [kind, readPoints] of Object.entries(coordinates)) {
     for (const item of origins[kind].values()) {
+      // Saved resection lines are moveable overlays, including when grouped with a cut fragment.
+      if (kind === "line" && item.resectionGuide) continue;
       for (const { x, y } of readPoints(item)) {
         // Geometry restored outside the image may move inward without jumping.
         dx = Math.max(Math.min(dx, Math.max(0, width - x)), Math.min(0, -x));
@@ -146,4 +148,54 @@ export function listPlanningGroups(collections, names = {}) {
       visibleCount: members.filter((member) => !member.hidden).length,
     };
   });
+}
+
+/** Capture every member for a rigid rotation, rejecting groups whose explicit locks forbid it. */
+export function capturePlanningGroupRotation(collections, groupId, lockedLineIds) {
+  if (!groupId) return null;
+  const entries = Object.entries(collections).flatMap(([kind, items]) =>
+    items.filter(item => item.groupId === groupId).map(item => ({kind,item})));
+  if (entries.length < 2) return null;
+  const blocked = entries.some(({kind,item}) =>
+    (kind === "layer" && (item.lockRotation || item.rotationPivot?.enabled)) ||
+    (kind === "line" && lockedLineIds.has(item.id)) ||
+    (kind === "guide" && item.locked));
+  if (blocked) return {blocked:true};
+  const points = entries.flatMap(({kind,item}) => kind === "layer"
+    ? [{x:item.centerX,y:item.centerY}]
+    : (coordinates[kind]?.(item) || [])).filter(point=>point && Number.isFinite(point.x)&&Number.isFinite(point.y));
+  if (!points.length) return null;
+  // A centroid remains invariant after rotating the same group, including repeated degree-step adjustments.
+  const pivot={
+    x:points.reduce((sum,point)=>sum+point.x,0)/points.length,
+    y:points.reduce((sum,point)=>sum+point.y,0)/points.length,
+  };
+  return {pivot,origins:capturePlanningGroup(collections,new Set([groupId]),lockedLineIds)};
+}
+
+export function rotatePlanningGroupItem(kind, item, origin, pivot, angleDeg) {
+  if (!origin) return item;
+  const theta=angleDeg*Math.PI/180;
+  const cos=Math.cos(theta), sin=Math.sin(theta);
+  const turn=point=>{
+    const dx=point.x-pivot.x, dy=point.y-pivot.y;
+    return {...point,x:pivot.x+dx*cos-dy*sin,y:pivot.y+dx*sin+dy*cos};
+  };
+  switch(kind) {
+    case "layer": {
+      const center=turn({x:origin.centerX,y:origin.centerY});
+      return {...item,centerX:center.x,centerY:center.y,rotation:((Number(origin.rotation||0)+angleDeg)%360+360)%360};
+    }
+    case "line": {
+      const a=turn({x:origin.x1,y:origin.y1}), b=turn({x:origin.x2,y:origin.y2});
+      return {...item,x1:a.x,y1:a.y,x2:b.x,y2:b.y};
+    }
+    case "angle": return {...item,p1:turn(origin.p1),p2:turn(origin.p2),p3:turn(origin.p3)};
+    case "circle": {
+      const center=turn({x:origin.cx,y:origin.cy});
+      return {...item,cx:center.x,cy:center.y,...(Array.isArray(origin.points)?{points:origin.points.map(turn)}:{})};
+    }
+    case "guide": return origin.anchorStart&&origin.anchorEnd ? {...item,anchorStart:turn(origin.anchorStart),anchorEnd:turn(origin.anchorEnd)} : item;
+    default: return item;
+  }
 }
