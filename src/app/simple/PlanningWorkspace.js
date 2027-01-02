@@ -41,6 +41,7 @@ import {
   Lock,
   LockOpen,
   Maximize2,
+  Minimize2,
   Menu,
   Minus,
   MoreHorizontal,
@@ -504,6 +505,25 @@ export default function PlanningWorkspace({
   const [sheet, setSheet] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const [focus, setFocus] = useState(false);
+  const [toolbarOverride, setToolbarOverride] = useState(null);
+  const focusExitRef = useRef(null);
+  const focusEntryRef = useRef(null);
+  useEffect(() => {
+    if (!focus) return;
+    const frame = requestAnimationFrame(() => focusExitRef.current?.focus({ preventScroll: true }));
+    const handleEscape = (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFocus(false);
+      requestAnimationFrame(() => focusEntryRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleEscape, true);
+    };
+  }, [focus]);
   const [metricEditor, setMetricEditor] = useState(null);
   const [isCompactLayout, setIsCompactLayout] = useState(false);
   const [dockLayersOpen, setDockLayersOpen] = useState(false);
@@ -1592,6 +1612,9 @@ export default function PlanningWorkspace({
     onSelectGroupMember(member);
   };
   const hasSelection = Boolean(selectedLayer || activeMeasurementRow);
+  useEffect(() => {
+    setToolbarOverride(null);
+  }, [selectedLayer?.id, activeMeasurementRow?.key, selectedGroupKeys.length, toolLabel]);
   const showWorkspaceSheet = Boolean(
     sheet &&
       !focus &&
@@ -1601,6 +1624,7 @@ export default function PlanningWorkspace({
         : sheet === "tools" || sheet === "more"),
   );
   useEffect(() => {
+    if (focus) return;
     const requestedGroupMember = groupMemberSelectionRef.current;
     groupMemberSelectionRef.current = null;
     if (requestedGroupMember && requestedGroupMember === selectedGroupMemberKey && !selectedThaStem) {
@@ -1612,7 +1636,6 @@ export default function PlanningWorkspace({
       if (resectionListDragging.current) { setSheet(null); return; }
       setMetricEditor(activeMeasurementRow?.sourceHkaId != null ? null : activeMeasurementRow?.key ?? null);
       if (hasSelection) {
-        setFocus(false);
         setExpanded(false);
         setSheet((current) => current === "log" && hasImplantControls ? current : "selection");
         if (hasImplantControls) setLogTab("implants");
@@ -1622,7 +1645,6 @@ export default function PlanningWorkspace({
       return;
     }
     setSheet((current) => current === "selection" ? null : current);
-    setFocus(false);
     setLogOpen(!selectedLayer || hasImplantControls);
     if (hasImplantControls) setLogTab("implants");
     // Select on the canvas without opening a blocking editor; the log still offers Edit.
@@ -3244,6 +3266,40 @@ export default function PlanningWorkspace({
   const measurementToolActive =
     tools.some((item) => Object.hasOwn(MOBILE_TOOL_LABELS, item.id) && item.active) ||
     analysisTools.some((item) => item.active);
+  const toolbarContext = selectedLayer ? "layer" : activeMeasurementRow ? "measurement" :
+    measurementToolActive && (canProceed || actions.hasMeasurementDraft) ? "drawing" : "planning";
+  const toolbarContextKey = toolbarContext === "layer" ? `layer:${selectedLayer.id}:${selectedGroupKeys.length}`
+    : toolbarContext === "measurement" ? `measurement:${activeMeasurementRow.key}`
+    : toolbarContext === "drawing" ? `drawing:${toolLabel}` : "planning";
+  const showAdaptiveToolbar = toolbarContext !== "planning" && toolbarOverride !== toolbarContextKey;
+
+  function toggleFullCanvas() {
+    if (focus) {
+      setFocus(false);
+      requestAnimationFrame(() => focusEntryRef.current?.focus({ preventScroll: true }));
+    } else if (hasImage) {
+      setMoreOpen(false);
+      setFocus(true);
+    }
+  }
+
+  function openContextProperties() {
+    if (!hasSelection) return;
+    setExpanded(false);
+    const isImplant = Boolean(selectedLayer?.cupConfig || selectedLayer?.tkaModelConfig || activeThaGroup);
+    if (isImplant) {
+      setLogTab("implants");
+      setLogOpen(true);
+    } else {
+      setLogOpen(false);
+      if (activeMeasurementRow) setMetricEditor(activeMeasurementRow.key);
+    }
+    if (isCompactLayout) setSheet(isImplant ? "log" : "selection");
+    else {
+      setSheet(null);
+      setRightPanelCollapsed(false);
+    }
+  }
   const openWorkflow = (step = session.step) => {
     changeStep(step);
     setSheet("workflow");
@@ -3339,6 +3395,12 @@ export default function PlanningWorkspace({
       )}
       <section>
         <strong>Tampilan</strong>
+        <button type="button" disabled={!hasImage} onClick={toggleFullCanvas}><Maximize2 size={16} /> Canvas penuh</button>
+        {actions.replaceLegacyPracticeImage && (
+          <button type="button" disabled={practiceImageLoading} onClick={() => { setSheet(null); setMoreOpen(false); actions.replaceLegacyPracticeImage(); }}>
+            <ImagePlus size={16} /> Ganti X-ray asli
+          </button>
+        )}
         <button type="button" onClick={() => activate(actions.compare)}>
           <Layers size={16} />
           Bandingkan
@@ -3949,6 +4011,14 @@ export default function PlanningWorkspace({
       data-procedure={procedure}
       data-selection-panel={sheet === "selection" && hasSelection && !focus}
     >
+      {focus && <div className={styles.fullCanvasBar} role="toolbar" aria-label="Mode canvas penuh">
+        <Action ref={focusExitRef} icon={Minimize2} aria-label="Keluar mode canvas penuh" onClick={toggleFullCanvas}>Keluar</Action>
+        <span className={styles.fullCanvasTitle}>Canvas penuh</span>
+        <Action icon={Undo2} aria-label="Urungkan" title="Urungkan" disabled={toolById("undo")?.disabled} onClick={() => runTool("undo")} />
+        <Action icon={Redo2} aria-label="Ulangi" title="Ulangi" disabled={toolById("redo")?.disabled} onClick={() => runTool("redo")} />
+        <Action icon={Focus} title="Fit screen" aria-label="Fit screen" onClick={actions.fit} />
+        <button type="button" className={styles.fullCanvasZoom} onClick={actions.zoomReset} aria-label="Reset zoom">{zoom}%</button>
+      </div>}
       <div className={styles.commandBar}>
         <div className={styles.brandMark}>
           <span>Z</span>
@@ -4100,16 +4170,44 @@ export default function PlanningWorkspace({
         <section className={styles.canvasColumn} aria-label="Workspace gambar">
           {!coronalActive && !bonePanel && <div className={styles.canvasDock}>
             <div className={styles.dockPrimary} aria-label="Alat planning">
+          {showAdaptiveToolbar ? (
+            <div className={styles.adaptiveToolbar} role="group" aria-label={
+              toolbarContext === "layer" ? "Alat layer aktif" : "Alat pengukuran aktif"
+            }>
+              <span className={styles.contextName}>
+                {toolbarContext === "layer" ? <Layers size={14} /> : <Ruler size={14} />}
+                <strong title={selectedLayer?.name || activeMeasurementRow?.name || toolLabel}>
+                  {selectedLayer?.name || activeMeasurementRow?.name || activeMeasurementRow?.key || toolLabel}
+                </strong>
+              </span>
+              {toolbarContext === "layer" ? <>
+                <Action icon={SlidersHorizontal} onClick={openContextProperties}>Atur</Action>
+                <Action icon={RotateCw} disabled={selectedLayer.rotationLocked || !toolById("rotate") || toolById("rotate")?.disabled} active={toolById("rotate")?.active} onClick={() => runTool("rotate")}>Putar</Action>
+                <Action icon={Maximize2} disabled={selectedLayer.locked || !toolById("size") || toolById("size")?.disabled} active={toolById("size")?.active} onClick={() => runTool("size")}>Skala</Action>
+              </> : toolbarContext === "measurement" ? <>
+                <Action icon={PencilLine} onClick={openContextProperties}>Edit</Action>
+                {(activeMeasurementRow.sourceLineIds?.length || Number.isFinite(activeMeasurementRow.sourceAngleId) || activeMeasurementRow.sourceIntersectionKey || activeMeasurementRow.sourceHkaId != null) && (
+                  <Action icon={activeMeasurementRow.sourceHidden ? EyeOff : Eye} onClick={() => onToggleMeasurementHidden?.(activeMeasurementRow)}>
+                    {activeMeasurementRow.sourceHidden ? "Tampilkan" : "Sembunyikan"}
+                  </Action>
+                )}
+                <Action icon={Ruler} onClick={openTools}>Ukur</Action>
+              </> : <>
+                <Action icon={Ruler} onClick={openTools}>Ukur</Action>
+                <Action icon={MousePointer2} onClick={() => runTool("move")}>Pilih</Action>
+              </>}
+            </div>
+          ) : <>
           {!coronalActive && procedure === "tka" && <div className={styles.canvasImageMode}>{tkaModeSelector}</div>}
           {!coronalActive && procedure === "tka" && hasImage && !guideItem && !bonePanel && (
             <div className={styles.canvasTka3DAction}>
               <Action icon={Ruler} aria-label="Coronal Alignment" title="Coronal Alignment" onClick={() => openPrimaryCoronal()} disabled={!session.side}>{isCompactLayout ? "Coronal" : "Coronal Alignment"}</Action>
               <Action icon={BoneCuttingIcon} onClick={openBone}>Reseksi Tulang</Action>
-              <Action icon={selectedLayer?.tkaModelConfig ? Settings2 : Plus}
+              {calibrated && <Action icon={selectedLayer?.tkaModelConfig ? Settings2 : Plus}
                 onClick={() => setTkaModelDialog({ layer: selectedLayer?.tkaModelConfig ? selectedLayer : null })}
-                disabled={!calibrated || actions.tkaModelBusy} title={!calibrated ? "Kalibrasi X-ray terlebih dahulu" : undefined}>
+                disabled={actions.tkaModelBusy}>
                 {isCompactLayout ? "TKA 3D" : selectedLayer?.tkaModelConfig ? "Atur TKA 3D" : "Tambah TKA 3D"}
-              </Action>
+              </Action>}
             </div>
           )}
           {procedure === "hip" && hasImage && !guideItem && (
@@ -4140,6 +4238,14 @@ export default function PlanningWorkspace({
               )}
             </div>
           )}
+          </>}
+          {toolbarContext !== "planning" && (
+            <Action icon={showAdaptiveToolbar ? ClipboardList : SlidersHorizontal}
+              active={!showAdaptiveToolbar} aria-label={showAdaptiveToolbar ? "Buka toolbar Planning" : "Kembali ke toolbar objek"}
+              onClick={() => setToolbarOverride(showAdaptiveToolbar ? toolbarContextKey : null)}>
+              {showAdaptiveToolbar ? "Planning" : "Objek"}
+            </Action>
+          )}
           {!coronalActive && !guideItem && !overlapOpen && selectedGroupKeys.length > 1 &&
             !(procedure === "hip" && selectedGroupKeys.every((key) => layers.some((layer) =>
               key === `layer:${layer.id}` && (layer.cupConfig || layer.implantLibraryItem?.id?.startsWith("tha-v5-") ||
@@ -4153,7 +4259,7 @@ export default function PlanningWorkspace({
               Grup · {selectedGroupKeys.length} objek
             </Action>
           )}
-          {procedure !== "tka" && !coronalActive && !bonePanel && !guideItem && hasImage && resumeGuideItem && (dismissedGuideItem || (session.step === 1 && canProceed && !resumeGuideItem.complete)) && (
+          {!showAdaptiveToolbar && procedure !== "tka" && !coronalActive && !bonePanel && !guideItem && hasImage && resumeGuideItem && (dismissedGuideItem || (session.step === 1 && canProceed && !resumeGuideItem.complete)) && (
             <Action
               icon={ListOrdered}
               className={styles.resumeGuideButton}
@@ -4162,12 +4268,15 @@ export default function PlanningWorkspace({
               Kembali ke wizard
             </Action>
           )}
-          {procedure !== "tka" && !coronalActive && !bonePanel && canProceed && !guideItem && !displayedMeasurementRows.some((row) => row.measurementKind !== "ruler") && (
+          {!showAdaptiveToolbar && procedure !== "tka" && !coronalActive && !bonePanel && canProceed && !guideItem && !displayedMeasurementRows.some((row) => row.measurementKind !== "ruler") && (
             <div className={styles.firstMeasurement}>
               <span>{practiceImage ? "Latihan · " : ""}Langkah 3 · Buat pengukuran pertama</span>
               <Action icon={Ruler} onClick={() => setSheet("tools")}>Buka alat ukur</Action>
             </div>
           )}
+              {hasImage && actions.replaceLegacyPracticeImage && (
+                <Action icon={ImagePlus} disabled={practiceImageLoading} onClick={actions.replaceLegacyPracticeImage}>Ganti X-ray asli</Action>
+              )}
               {hasImage && resectionLayers.length > 0 && (
                 <Action icon={Layers} active={dockLayersOpen} aria-expanded={dockLayersOpen}
                   onClick={() => setDockLayersOpen((current) => !current)}>Layer · {resectionLayers.length}</Action>
@@ -4629,6 +4738,7 @@ export default function PlanningWorkspace({
           <div className={styles.canvasDockBottom}>
             <div className={styles.dockFooter} aria-label="Kontrol tampilan dan hasil">
           <div className={styles.viewTools}>
+            <Action ref={focusEntryRef} icon={Maximize2} aria-label="Layar penuh canvas" title="Layar penuh canvas" disabled={!hasImage} onClick={toggleFullCanvas} />
             <span>{toolLabel}</span>
             <Action
               icon={SlidersHorizontal}
@@ -4657,8 +4767,8 @@ export default function PlanningWorkspace({
               {zoom}%
             </button>
           </div>
-              {!coronalActive && !bonePanel && measurementToolActive && actions.clearMeasurementDraft && (
-                <Action icon={X} disabled={!actions.hasMeasurementDraft} onClick={actions.clearMeasurementDraft} title="Hapus pengukuran sementara">Hapus draf</Action>
+              {!coronalActive && !bonePanel && measurementToolActive && actions.hasMeasurementDraft && actions.clearMeasurementDraft && (
+                <Action icon={X} onClick={actions.clearMeasurementDraft} title="Hapus pengukuran sementara">Hapus draf</Action>
               )}
               {!coronalActive && !bonePanel && (hasAnalysisResults || alignmentPlan || procedure === "tka" && canProceed) && (
                 <Action icon={Ruler} className={styles.dockResultAction} data-highlight={Boolean(primaryCanvasResult?.highlight)} active={dockResultsOpen} aria-expanded={dockResultsOpen} aria-label="Buka hasil pengukuran" onClick={() => {

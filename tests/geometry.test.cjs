@@ -88,8 +88,16 @@ test("screenToImagePoint accounts for the element's offset position on the page"
   assert.equal(point.y, 0);
 });
 
-test("docked panel resizing keeps a fitted radiograph visible and preserves manual zoom", async () => {
-  const { reframePlanningViewport } = await import("../src/lib/xray/geometryUtils.js");
+function loadXrayModule(name) {
+  const source = fs.readFileSync(path.join(__dirname, "../src/lib/xray", name + ".js"), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports });
+  return exports;
+}
+
+test("docked panel resizing keeps a fitted radiograph visible and preserves manual zoom", () => {
+  const { reframePlanningViewport } = loadXrayModule("geometryUtils");
   const previous = { width: 400, height: 600 };
   const next = { width: 400, height: 300 };
   const image = { width: 200, height: 400 };
@@ -101,4 +109,24 @@ test("docked panel resizing keeps a fitted radiograph visible and preserves manu
   assert.equal(zoomed.scale, 2);
   assert.equal(zoomed.x, -20);
   assert.equal(zoomed.y, -180);
+});
+
+test("old empty SVG practice stories upgrade to real X-rays without modifying measured projects", () => {
+  const { upgradeEmptyLegacyPracticeStory, PRACTICE_IMAGES } = loadXrayModule("practiceImages");
+  const legacy = {
+    imageName: "Latihan AP Lutut Kiri",
+    mainImageSrc: "/tka/ap-view-kiri.svg",
+    cropRect: { x: 0, y: 0, width: 480, height: 800 },
+    mmPerPixel: null,
+    planningSessions: { tka: { side: "left", tkaImageMode: "ap" } },
+    lines: [],
+  };
+  const upgraded = upgradeEmptyLegacyPracticeStory(legacy);
+  assert.equal(upgraded.mainImageSrc, PRACTICE_IMAGES[0].src);
+  assert.equal(upgraded.cropRect, null);
+  assert.equal(upgraded.mmPerPixel, null);
+  const edited = { ...legacy, lines: [{ id: 1 }] };
+  assert.equal(upgradeEmptyLegacyPracticeStory(edited), edited);
+  const patient = { ...legacy, imageName: "Patient", mainImageSrc: "/patient.jpg" };
+  assert.equal(upgradeEmptyLegacyPracticeStory(patient), patient);
 });

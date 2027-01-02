@@ -2964,3 +2964,83 @@
 .dockBendControls .bendCanvasPanel { flex: 1 1 165px; min-width: 0; box-shadow: none; }
 .dockBendControls .bendCanvasPanel button { min-height: 38px; }
 .dockBendControls .bendCanvasPanel input { min-width: 0; flex: 1; }
+@media (max-width: 767px) {
+  .workspace .canvasDock .planningStartCard {
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    padding: 5px 6px;
+  }
+  .workspace .canvasDock .planningStartCard[data-side-selected="true"] header { display: none; }
+  .workspace .canvasDock .planningStartCard .startSideButtons { width: auto; flex: 0 0 auto; }
+  .workspace .canvasDock .planningStartCard .startPrimaryAction { min-width: 0; flex: 0 1 auto; }
+}
+
+/* Full Canvas preserves the current tool and panel state while freeing the viewport. */
+.fullCanvasBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  color: var(--pw-text);
+  background: var(--pw-panel);
+  border-bottom: 1px solid var(--pw-line);
+}
+.fullCanvasBar .button { min-height: 40px; }
+.fullCanvasTitle { flex: 1; min-width: 0; color: var(--pw-muted); font-size: 12px; }
+.fullCanvasZoom {
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid var(--pw-line);
+  border-radius: 6px;
+  color: var(--pw-text);
+  background: var(--pw-raised);
+  font-variant-numeric: tabular-nums;
+}
+.workspace.focus > .commandBar,
+.workspace.focus > .mobileNav,
+.workspace.focus > .status,
+.workspace.focus > .sheet,
+.workspace.focus .body > :is(.toolRail,.inspector,.coronalPanel,.boneDock),
+.workspace.focus :is(.canvasDock,.canvasDockBottom,.canvasGuide,.guideVisual,.guideVisualToggle),
+.workspace.focus :global([data-mobj]),
+.workspace.focus :global([data-layer-canvas-toolbar]),
+.workspace.focus :global([data-mobile-measure-toolbar]),
+.workspace.focus :global([data-free-warp-toolbar]) { display: none !important; }
+.workspace.focus > .body {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+.workspace.focus .canvasColumn { grid-column: 1; grid-row: 1; }
+.adaptiveToolbar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.contextName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 190px;
+  min-height: 36px;
+  padding-inline: 7px;
+  font-size: 12px;
+  color: var(--pw-muted);
+}
+.contextName svg { flex: 0 0 auto; color: var(--pw-accent); }
+.contextName strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 767px) {
+  .adaptiveToolbar { display: contents; }
+  .contextName { flex: 0 1 120px; max-width: 130px; min-height: 36px; padding: 2px 4px; }
+  .contextName strong { font-size: 12px; }
+  .fullCanvasBar { padding-inline: 6px; }
+  .fullCanvasBar .button { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 500px) {
+  .fullCanvasBar { justify-content: space-between; gap: 3px; }
+  .fullCanvasTitle { display: none; }
+}

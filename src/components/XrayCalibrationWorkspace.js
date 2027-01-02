@@ -1,6 +1,6 @@
 "use client";
 
-import { PRACTICE_IMAGES } from "@/lib/xray/practiceImages";
+import { PRACTICE_IMAGES, isLegacyPracticeImage, getLegacyPracticeReplacement, upgradeEmptyLegacyPracticeStory } from "@/lib/xray/practiceImages";
 import BonePanel, { useBonePointer } from "../app/simple/BonePanel";
 import { initialPlan, withResectionReference, withResectionDisplay } from "../lib/hka/boneResection.mjs";
 import { boneOverlay, boneResectionBands } from "../lib/hka/boneOverlay.mjs";
@@ -8560,25 +8560,30 @@ export default function XrayCalibrationWorkspace({
         if (!raw) {
           const idbEntry = await loadImageFromIDB();
           if (idbEntry?.dataUrl && !cancelled) {
-            const idbImage = await loadImageFromSrc(idbEntry.dataUrl).catch(
-              () => null,
-            );
+            const replacement = getLegacyPracticeReplacement(idbEntry.name, idbEntry.dataUrl);
+            const cachedSrc = replacement?.src || idbEntry.dataUrl;
+            const idbImage = await loadImageFromSrc(cachedSrc).catch(() => null);
             if (idbImage && !cancelled) {
               applyMainImageToWorkspace({
                 nextImage: idbImage,
-                nextImageName: idbEntry.name || "xray-image",
-                noticeText: `Gambar "${idbEntry.name || "X-ray"}" dipulihkan dari cache lokal.`,
+                nextImageName: replacement?.name || idbEntry.name || "xray-image",
+                noticeText: replacement ? "Contoh X-ray diperbarui ke radiografi asli." : `Gambar "${idbEntry.name || "X-ray"}" dipulihkan dari cache lokal.`,
               });
-              setMainImageSrc(idbEntry.dataUrl);
-              setHasTemporaryMainImage(true);
+              setMainImageSrc(cachedSrc);
+              setHasTemporaryMainImage(isTransientImageSrc(cachedSrc));
+              if (replacement) {
+                setPlanningProcedure("tka");
+                setPlanningSessions((current) => ({ ...current, tka: { ...current.tka, side: replacement.side, tkaImageMode: replacement.mode } }));
+              }
             }
           }
           restoredRef.current = true;
           return;
         }
 
-        const payload = JSON.parse(raw);
-        if (!payload) return;
+        const parsedPayload = JSON.parse(raw);
+        if (!parsedPayload) return;
+        const payload = upgradeEmptyLegacyPracticeStory(parsedPayload);
         let restoredMainSrc=payload.mainImageSrc;
         const useCachedMain=(!restoredMainSrc && (payload.mainImageCached || payload.cutLayers?.some(isSavedResectionHatch))) ||
           (!importedRaw && isTransientImageSrc(restoredMainSrc));
@@ -9052,7 +9057,9 @@ export default function XrayCalibrationWorkspace({
           }
         }
 
-        setNotice("Story sebelumnya berhasil dimuat (offline).");
+        setNotice(payload !== parsedPayload
+          ? "Contoh latihan lama diperbarui ke X-ray asli."
+          : "Story sebelumnya berhasil dimuat (offline).");
         if (importedRaw) {
           await clearImportedStoryFromIDB();
           setNotice("Project JSON berhasil dibuka. Anda dapat melanjutkan editing.");
@@ -28567,8 +28574,12 @@ export default function XrayCalibrationWorkspace({
       : `Grup “${group.name}” ditampilkan.`);
   };
 
+  const legacyPracticeImage = isLegacyPracticeImage(imageName, mainImageSrc);
   const openPracticeImage = async (sampleId = "ap-left") => {
-    if (image || practiceImageLoadingRef.current) return;
+    if (practiceImageLoadingRef.current || (image && !legacyPracticeImage)) return;
+    if (image && legacyPracticeImage && !window.confirm(
+      "Ganti ilustrasi latihan dengan X-ray asli? Pengukuran dan layer contoh sebelumnya akan direset. Simpan proyek dulu jika masih diperlukan.",
+    )) return;
     const sample = PRACTICE_IMAGES.find((item) => item.id === sampleId);
     if (!sample) return;
     const revision = mainImageRevisionRef.current;
@@ -29142,6 +29153,10 @@ export default function XrayCalibrationWorkspace({
 
   const planningActions = {
     openPracticeImage,
+    replaceLegacyPracticeImage: legacyPracticeImage ? () => {
+      const replacement = getLegacyPracticeReplacement(imageName, mainImageSrc, planningSessions.tka);
+      if (replacement) void openPracticeImage(replacement.id);
+    } : null,
     clearMeasurementDraft: clearActiveMeasurementDraft,
     hasMeasurementDraft: hasActiveMeasurementDraft,
     applyTkaModel,
@@ -54542,6 +54557,7 @@ export default function XrayCalibrationWorkspace({
                 {/* ── Free Warp floating toolbar ──────────────────────────────────── */}
                 {selectedCutLayer && isEditableMaskLayer(selectedCutLayer) && (
                   <div
+                    data-free-warp-toolbar=""
                     className={`pointer-events-auto absolute z-30 ${
                       isMobileViewport
                         ? "right-2 bottom-2 w-[min(180px,calc(100%_-_16px))]"
