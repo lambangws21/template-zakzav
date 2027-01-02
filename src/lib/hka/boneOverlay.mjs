@@ -1,5 +1,13 @@
 import { anatomyColors, jointReference } from "../coronalPlanner/geometry.ts";
-import { drawResectionBand, drawResectionThickness, drawCutHandle, hasResectionBand, drawRightAngleLabel, drawLineCenterHandle, drawCortexDiameter } from "../coronalPlanner/overlay.ts";
+import {
+  drawResectionBand,
+  drawResectionThickness,
+  drawCutHandle,
+  hasResectionBand,
+  drawRightAngleLabel,
+  drawLineCenterHandle,
+  drawCortexDiameter,
+} from "../coronalPlanner/overlay.ts";
 import { estimateVCA } from "./alignmentBounds.ts";
 import {
   bones,
@@ -14,20 +22,38 @@ import {
   deviationText,
 } from "./boneResection.mjs";
 export const slotColors = { A: "#fb923c", B: "#2dd4bf", C: "#f472b6" };
-export function boneResectionBands(plan,scale,includeEmpty=false){
-  if(!plan?.confirmed||plan.needsReview)return [];
-  const {manual,candidate,angles}=calculate(plan,scale);
-  const useCandidate=angles&&plan.showCandidate!==false&&plan.dimensions==="candidate";
-  return bones.flatMap(bone=>{
-    const b=plan[bone],q=useCandidate?candidate[bone]:manual[bone];
-    if(!q)return [];
-    const band={bone,med:b.m,lat:b.l,through:q.origin,normal:q.normal,color:b.layers.Cut.color,opacity:plan.hatchOpacity,lineWidth:plan.lineWidth??2,span:Math.hypot(b.m.x-b.l.x,b.m.y-b.l.y)*.7,medialMm:q.m,lateralMm:q.l};
-    return includeEmpty||hasResectionBand(band)?[band]:[];
+export function boneResectionBands(plan, scale, includeEmpty = false) {
+  if (!plan?.confirmed || plan.needsReview) return [];
+  const { manual, candidate, angles } = calculate(plan, scale);
+  const useCandidate =
+    angles && plan.showCandidate !== false && plan.dimensions === "candidate";
+  return bones.flatMap((bone) => {
+    const b = plan[bone],
+      q = useCandidate ? candidate[bone] : manual[bone];
+    if (!q) return [];
+    const band = {
+      bone,
+      med: b.m,
+      lat: b.l,
+      through: q.origin,
+      normal: q.normal,
+      color: b.layers.Cut.color,
+      opacity: plan.hatchOpacity,
+      lineWidth: plan.lineWidth ?? 2,
+      span: Math.hypot(b.m.x - b.l.x, b.m.y - b.l.y) * 0.7,
+      medialMm: q.m,
+      lateralMm: q.l,
+    };
+    return includeEmpty || hasResectionBand(band) ? [band] : [];
   });
 }
-export function boneOverlay(ctx, plan, scale, project, tab, source) {
+// `viewport` lets the hit-test pass clamp exactly as the draw pass does;
+// without a context there is no canvas to measure.
+export function boneOverlay(ctx, plan, scale, project, tab, source, viewport) {
   const handles = [];
-  const lineWidth = Number.isFinite(plan?.lineWidth) ? Math.max(0.5, Math.min(6, plan.lineWidth)) : 2;
+  const lineWidth = Number.isFinite(plan?.lineWidth)
+    ? Math.max(0.5, Math.min(6, plan.lineWidth))
+    : 2;
   if (!plan?.confirmed) return handles;
   const { manual, candidate, angles } = calculate(plan, scale);
   const showCandidate = angles && plan.showCandidate !== false;
@@ -92,6 +118,20 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
     if (!ctx) handles.push({ ...screen(a), end: screen(b), name, key, normal });
   }
   const boxes = [];
+  const view = viewport || {
+    w: ctx?.canvas.clientWidth || ctx?.canvas.width || 0,
+    h: ctx?.canvas.clientHeight || ctx?.canvas.height || 0,
+  };
+  // Under about 480px the readings cover more bone than they explain.
+  const narrow = view.w > 0 && view.w < 480;
+  function clampLabel(p, text) {
+    if (!view.w || !view.h) return p;
+    const w = text.length * 6.6 + 10;
+    return {
+      x: Math.max(6, Math.min(p.x, view.w - w)),
+      y: Math.max(14, Math.min(p.y, view.h - 34)),
+    };
+  }
   function label(p, text, color, anchored = false) {
     if (!ctx) return;
     const rows = anchored ? [].concat(text) : [text];
@@ -102,9 +142,9 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
       ctx.shadowBlur = 3;
       ctx.fillStyle = color;
       rows.forEach((t, i) => {
-        const y = p.y+i*16;
-        ctx.fillText(t,p.x,y);
-        boxes.push({x:p.x,y,w:ctx.measureText(t).width+6});
+        const y = p.y + i * 16;
+        ctx.fillText(t, p.x, y);
+        boxes.push({ x: p.x, y, w: ctx.measureText(t).width + 6 });
       });
       ctx.restore();
       return;
@@ -171,26 +211,58 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
     const dimensionColor = layers.Cut.color;
     // All stages displaying a cut should show its handles and projected band.
     // An uncalibrated plane has image-pixel geometry, but cannot yield mm.
-    const showRegion=ctx && tab !== "Setup" && !plan.needsReview && dimension!=null;
-    const calibrated=dimension?.m!=null && dimension?.l!=null;
-    if(showRegion && plan.showResectionBand !== false)
-      drawResectionBand(ctx,project,b.m,b.l,dimension.origin,dimension.normal,dimensionColor,plan.hatchOpacity);
-    const reference = jointReference(b.a,b.b,b.m,b.l);
+    const showRegion =
+      ctx && tab !== "Setup" && !plan.needsReview && dimension != null;
+    const calibrated = dimension?.m != null && dimension?.l != null;
+    if (showRegion && plan.showResectionBand !== false)
+      drawResectionBand(
+        ctx,
+        project,
+        b.m,
+        b.l,
+        dimension.origin,
+        dimension.normal,
+        dimensionColor,
+        plan.hatchOpacity,
+      );
+    const reference = jointReference(b.a, b.b, b.m, b.l);
     if (layers.Axis.visible) {
-      const hasCortex = [2,3].includes(b.axisCortex?.length);
-      const extension = hasCortex ? add(b.b,b.a,-1) : null;
-      const start = extension && f ? add(reference?.shaftStart || b.a,extension,-0.08) : reference?.shaftStart || b.a;
-      const end = extension && !f ? add(reference?.shaftEnd || b.b,extension,0.08) : reference?.shaftEnd || b.b;
-      line(start,end,layers.Axis.color);
+      const hasCortex = [2, 3].includes(b.axisCortex?.length);
+      const extension = hasCortex ? add(b.b, b.a, -1) : null;
+      const start =
+        extension && f
+          ? add(reference?.shaftStart || b.a, extension, -0.08)
+          : reference?.shaftStart || b.a;
+      const end =
+        extension && !f
+          ? add(reference?.shaftEnd || b.b, extension, 0.08)
+          : reference?.shaftEnd || b.b;
+      line(start, end, layers.Axis.color);
       if (ctx && !plan.hideSummary && anatomy && !hasCortex)
-        label(screen(mid(b.a,b.b)), "Anatomical Axis", layers.Axis.color);
+        label(screen(mid(b.a, b.b)), "Anatomical Axis", layers.Axis.color);
       if (hasCortex) {
-        b.axisCortex.forEach((pair,index) => {
-          const center = mid(pair.medial,pair.lateral);
-          if (ctx) drawCortexDiameter(ctx,project,pair.medial,pair.lateral,layers.Axis.color,lineWidth);
+        b.axisCortex.forEach((pair, index) => {
+          const center = mid(pair.medial, pair.lateral);
+          if (ctx)
+            drawCortexDiameter(
+              ctx,
+              project,
+              pair.medial,
+              pair.lateral,
+              layers.Axis.color,
+              lineWidth,
+            );
           if (!anatomy || layers.Axis.locked) return;
-          for (const [part,point] of [["medial",pair.medial],["lateral",pair.lateral],["center",center]])
-            handles.push({...screen(point),name,key:`cortex-${index}-${part}`});
+          for (const [part, point] of [
+            ["medial", pair.medial],
+            ["lateral", pair.lateral],
+            ["center", center],
+          ])
+            handles.push({
+              ...screen(point),
+              name,
+              key: `cortex-${index}-${part}`,
+            });
         });
       }
       if (anatomy) {
@@ -204,9 +276,13 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
     }
     if (layers.Joint.visible) {
       line(b.m, b.l, layers.Joint.color);
-      if(ctx && !plan.hideSummary && anatomy){
-        const p=screen(c);
-        label({x:p.x+12,y:p.y-20},f ? "F · Actual Joint Line" : "T · Actual Joint Line",layers.Joint.color);
+      if (ctx && !plan.hideSummary && anatomy) {
+        const p = screen(c);
+        label(
+          { x: p.x + 12, y: p.y - 20 },
+          f ? "F · Actual Joint Line" : "T · Actual Joint Line",
+          layers.Joint.color,
+        );
       }
       if (anatomy) {
         if (!layers.Joint.locked) segment(name, "center", b.m, b.l);
@@ -241,10 +317,16 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
       );
     }
     if (layers.Reference.visible && reference) {
-      line(reference.referenceStart, reference.referenceEnd, layers.Reference.color, [5, 5]);
-      line(reference.marker[0],reference.marker[1],layers.Reference.color);
-      line(reference.marker[1],reference.marker[2],layers.Reference.color);
-      if (ctx && !plan.hideSummary && anatomy) drawRightAngleLabel(ctx, project, reference, layers.Reference.color);
+      line(
+        reference.referenceStart,
+        reference.referenceEnd,
+        layers.Reference.color,
+        [5, 5],
+      );
+      line(reference.marker[0], reference.marker[1], layers.Reference.color);
+      line(reference.marker[1], reference.marker[2], layers.Reference.color);
+      if (ctx && !plan.hideSummary && anatomy)
+        drawRightAngleLabel(ctx, project, reference, layers.Reference.color);
     }
     // The measured tilt, written where the joint line parts from the 90 deg
     // datum. r.t runs medial to lateral, so this lands on the lateral side.
@@ -256,7 +338,7 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
         deviationText(90 - r.actual, f);
       const q = useCandidate ? candidate[name] : r;
       const rows = [(plan.needsReview ? "Contoh · " : "") + text];
-      if (!anatomy && q)
+      if (!anatomy && q && !narrow)
         rows.push(
           (angles ? (useCandidate ? "K · " : "Mnl · ") : "") +
             "→ " +
@@ -266,8 +348,10 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
               ? " · belum dikalibrasi"
               : " · M " + fmt(q.m) + " / L " + fmt(q.l) + " mm"),
         );
-      const seat = screen(add(reference?.referenceEnd || b.l, b.tag || { x: 0, y: 0 }));
-      const at = { x: seat.x + 8, y: seat.y };
+      const seat = screen(
+        add(reference?.referenceEnd || b.l, b.tag || { x: 0, y: 0 }),
+      );
+      const at = clampLabel({ x: seat.x + 8, y: seat.y }, text);
       // The text is the grab target. Estimate width when running hit testing
       // without a canvas context.
       // Locking the joint layer freezes its reading too, like every other
@@ -280,13 +364,17 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
           key: "tag",
         });
       label(at, rows, layers.Joint.color, true);
-      if (ctx && f && !plan.long && !plan.needsReview) {
+      if (ctx && f && !plan.long && !plan.needsReview && !narrow) {
         const estimate = estimateVCA(r.actual);
         if (estimate) {
           ctx.save();
           ctx.font = "700 13px system-ui";
-          label({x:at.x,y:at.y+rows.length*16+3},
-            "VCA ≈ "+fmt(estimate.deg)+"° · asumsi", "#facc15", true);
+          label(
+            { x: at.x, y: at.y + rows.length * 16 + 3 },
+            "VCA ≈ " + fmt(estimate.deg) + "° · asumsi",
+            "#facc15",
+            true,
+          );
           ctx.restore();
         }
       }
@@ -313,29 +401,38 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
       const center = add(c, q.normal, dot(sub(q.origin, c), q.normal));
       const start = add(center, q.cut, -span);
       const end = add(center, q.cut, span);
-      line(
-        start,
-        end,
-        color,
-        slot ? [6, 4] : [],
-      );
+      line(start, end, color, slot ? [6, 4] : []);
       if (slot && slot !== "candidate") label(screen(end), slot, color);
       else if (!slot && tab !== "Setup" && !b.frozen && !layers.Cut.locked) {
         segment(name, "plane", start, end, q.normal);
-        for(const point of [center,end]){
-          handles.push({...screen(point),name,key:"plane",normal:q.normal});
-          if(ctx){
-            const pos=screen(point);
-            boxes.push({x:pos.x-11,y:pos.y,w:22});
-            drawCutHandle(ctx,project,point,q.normal,"depth",color);
+        for (const point of [center, end]) {
+          handles.push({
+            ...screen(point),
+            name,
+            key: "plane",
+            normal: q.normal,
+          });
+          if (ctx) {
+            const pos = screen(point);
+            boxes.push({ x: pos.x - 11, y: pos.y, w: 22 });
+            drawCutHandle(ctx, project, point, q.normal, "depth", color);
           }
         }
-        if(!layers.Guide.locked){
-          handles.push({...screen(start),name,key:"plane-angle",normal:q.normal,pivot:center,imagePoint:start,left:plan.left,discrepancy:q.discrepancy});
-          if(ctx){
-            const pos=screen(start);
-            boxes.push({x:pos.x-11,y:pos.y,w:22});
-            drawCutHandle(ctx,project,start,q.normal,"angle",color);
+        if (!layers.Guide.locked) {
+          handles.push({
+            ...screen(start),
+            name,
+            key: "plane-angle",
+            normal: q.normal,
+            pivot: center,
+            imagePoint: start,
+            left: plan.left,
+            discrepancy: q.discrepancy,
+          });
+          if (ctx) {
+            const pos = screen(start);
+            boxes.push({ x: pos.x - 11, y: pos.y, w: 22 });
+            drawCutHandle(ctx, project, start, q.normal, "angle", color);
           }
         }
       }
@@ -346,18 +443,46 @@ export function boneOverlay(ctx, plan, scale, project, tab, source) {
         for (const slot of Object.keys(plan.scenarios))
           plane(comparison(plan, slot, scale)[name], slotColors[slot], slot);
     }
-    if (showCandidate && layers.Cut.visible) plane(candidate[name], "#a78bfa", "candidate");
-    if(showRegion && cutVisible && layers.Distances.visible && !plan.hideSummary){
-      const medial=calibrated?dimension.m:dot(sub(dimension.origin,b.m),dimension.normal);
-      const lateral=calibrated?dimension.l:dot(sub(dimension.origin,b.l),dimension.normal);
-      drawResectionThickness(ctx,project,b.m,b.l,dimension.origin,dimension.normal,medial,lateral,layers.Cut.color,lineWidth,entry=>{
-        // The existing bone labels own collision avoidance; convert the
-        // dimension's alignment to a left-aligned label within that layout.
-        const width=ctx.measureText(entry.text).width;
-        const offset=entry.align==="right"?width:entry.align==="center"?width/2:0;
-        ctx.textAlign="left";
-        label({x:entry.x-offset,y:entry.y},entry.text,entry.color);
-      },calibrated?"mm":"px");
+    if (showCandidate && layers.Cut.visible)
+      plane(candidate[name], "#a78bfa", "candidate");
+    if (
+      showRegion &&
+      cutVisible &&
+      layers.Distances.visible &&
+      !plan.hideSummary
+    ) {
+      const medial = calibrated
+        ? dimension.m
+        : dot(sub(dimension.origin, b.m), dimension.normal);
+      const lateral = calibrated
+        ? dimension.l
+        : dot(sub(dimension.origin, b.l), dimension.normal);
+      drawResectionThickness(
+        ctx,
+        project,
+        b.m,
+        b.l,
+        dimension.origin,
+        dimension.normal,
+        medial,
+        lateral,
+        layers.Cut.color,
+        lineWidth,
+        (entry) => {
+          // The existing bone labels own collision avoidance; convert the
+          // dimension's alignment to a left-aligned label within that layout.
+          const width = ctx.measureText(entry.text).width;
+          const offset =
+            entry.align === "right"
+              ? width
+              : entry.align === "center"
+                ? width / 2
+                : 0;
+          ctx.textAlign = "left";
+          label({ x: entry.x - offset, y: entry.y }, entry.text, entry.color);
+        },
+        calibrated ? "mm" : "px",
+      );
     }
   }
   ctx?.restore();
@@ -376,7 +501,10 @@ export function pickBoneHandle(handles, point, touch) {
     const q = v ? add(h, v, t) : h;
     const distance = Math.hypot(q.x - point.x, q.y - point.y);
     if (distance > (touch ? 24 : 14)) continue;
-    const rank = distance + (v ? (touch ? 12 : 8) : 0) - (!v && h.key.startsWith("plane") ? 0.1 : 0);
+    const rank =
+      distance +
+      (v ? (touch ? 12 : 8) : 0) -
+      (!v && h.key.startsWith("plane") ? 0.1 : 0);
     if (rank < score) {
       score = rank;
       best = h;

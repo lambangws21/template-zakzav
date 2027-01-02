@@ -1407,3 +1407,49 @@ summary::-webkit-details-marker { display: none }
   }
   button[data-planning-close] svg { width: 16px !important; height: 16px !important; }
 }
+
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .layer-settings-simple-overlay {
+    align-items: flex-end !important;
+    justify-content: center !important;
+    padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom)) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .simple-layer-settings-modal {
+    width: min(440px, calc(100vw - 16px)) !important;
+    max-height: min(72dvh, calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+    padding: 10px !important;
+    border-radius: 14px !important;
+    font-size: 13px;
+    line-height: 1.4;
+    overscroll-behavior: contain;
+  }
+  .simple-layer-settings-modal > div:first-child {
+    top: -10px;
+    margin: -10px -10px 8px;
+    padding: 10px;
+    background: var(--glass-base);
+  }
+  .simple-layer-settings-modal h2 { font-size: 15px; }
+  .simple-layer-settings-modal label { font-size: 13px; line-height: 1.4; }
+  .simple-layer-settings-modal button { min-height: 40px; font-size: 12px; }
+  .simple-layer-settings-modal :is(input:not([type="range"]):not([type="color"]):not([type="checkbox"]), select) { font-size: 16px; min-height: 44px; }
+}
+
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  [data-mobj] {
+    max-width: 440px !important;
+    max-height: min(58dvh, calc(100dvh - 94px - env(safe-area-inset-bottom))) !important;
+    padding: 10px !important;
+    color: var(--soft-text) !important;
+    background: var(--glass-base) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  [data-mobj] :is(button, label) { font-size: 12px; line-height: 1.4; }
+  [data-mobj] button { min-height: 40px; }
+  [data-mobj] :is(input:not([type="range"]):not([type="color"]):not([type="checkbox"]), select) { font-size: 16px; min-height: 40px; }
+}

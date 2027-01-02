@@ -1,6 +1,6 @@
 "use client";
 
-import { KEY_HINT, KEY_LABEL, coronalGuideImage, coronalGuidePoint } from "../../lib/coronalPlanner/demo";
+import { KEY_HINT, KEY_LABEL, coronalGuidePoint } from "../../lib/coronalPlanner/demo";
 import { shaftIssues, type ShaftIssue, type Key, ALL_SHAFT_PAIRS, anatomyColors, mid } from "../../lib/coronalPlanner/geometry";
 import { isCalibrationKey, keysFor } from "../../lib/coronalPlanner/workspace";
 import { displayKeys } from "../../lib/coronalPlanner/overlay";
@@ -19,12 +19,11 @@ const issueText: Record<ShaftIssue, string> = {
   "middle-level": "level tengah harus berada di antara level proksimal dan distal.",
 };
 
-/** The active wizard landmark is highlighted on the reference radiograph. */
+/** The active wizard landmark is highlighted on the existing anatomical illustration. */
 function CoronalLandmarkPicture({control:c}:{control:Controller}) {
   const d=c.live!;
   const key=c.active;
-  const radiograph=coronalGuideImage(d.mode,d.side);
-  const active=coronalGuidePoint(key,d.side,d.medialLeft,d.mode);
+  const active=coronalGuidePoint(key,d.side,d.medialLeft);
   if(!active)return null;
   const side=d.side==="L"?"Kiri":"Kanan";
   const flip=d.medialLeft!==(d.side==="L");
@@ -34,30 +33,26 @@ function CoronalLandmarkPicture({control:c}:{control:Controller}) {
   if(pair)pairKeys=[pair.medial,pair.lateral];
   else if(key==="fMed"||key==="fLat"){pairKeys=["fMed","fLat"];color=anatomyColors.femur.joint;}
   else if(key==="tMed"||key==="tLat"){pairKeys=["tMed","tLat"];color=anatomyColors.tibia.joint;}
-  const ends=pairKeys.map(k=>coronalGuidePoint(k,d.side,d.medialLeft,d.mode)).filter(Boolean);
+  const ends=pairKeys.map(k=>coronalGuidePoint(k,d.side,d.medialLeft)).filter(Boolean);
   const center=pair&&ends.length===2?mid(ends[0]!,ends[1]!):null;
-  const span=ends.length===2?Math.abs(ends[0]!.x-ends[1]!.x):0;
-  const width=Math.min(radiograph.width, Math.max(radiograph.width*(d.mode==="ap"?0.72:0.43), span*1.5));
-  const height=Math.min(radiograph.height,width*1.16);
-  const focus=center??(ends.length===2?mid(ends[0]!,ends[1]!):active);
-  const x=Math.max(0,Math.min(radiograph.width-width,focus.x-width/2));
-  const y=Math.max(0,Math.min(radiograph.height-height,focus.y-height/2));
-  const markerScale=width/360;
+  const width=360,height=430;
+  const x=Math.max(0,Math.min(1024-width,active.x-width/2));
+  const y=Math.max(0,Math.min(1536-height,active.y-height/2));
   return <details open className="rounded-lg border border-[var(--pw-line)] p-1.5">
-    <summary className="cursor-pointer px-1 text-xs font-semibold">X-ray panduan · {side}</summary>
-    <svg data-coronal-guide-image viewBox={`${x} ${y} ${width} ${height}`} role="img" aria-label={`X-ray panduan ${KEY_LABEL[key]}, sisi ${side}`}
+    <summary className="cursor-pointer px-1 text-xs font-semibold">Gambar panduan · {side}</summary>
+    <svg data-coronal-guide-image viewBox={`${x} ${y} ${width} ${height}`} role="img" aria-label={`Ilustrasi ${KEY_LABEL[key]}, sisi ${side}`}
       style={{display:"block",width:"100%",height:190,background:"#101820",borderRadius:5,marginTop:4}}>
-      <image href={radiograph.src} width={radiograph.width} height={radiograph.height} transform={flip?`translate(${radiograph.width} 0) scale(-1 1)`:undefined}/>
+      <image href={`/Long_Leg_Kanan_Kiri_Cartoon_3D/Long_Leg_${side}_Cartoon_3D.svg`} width="1024" height="1536" transform={flip?"translate(1024 0) scale(-1 1)":undefined}/>
       {ends.length===2 && <g>
-        <line x1={ends[0]!.x} y1={ends[0]!.y} x2={ends[1]!.x} y2={ends[1]!.y} stroke="#17212a" strokeWidth={8*markerScale} strokeLinecap="round"/>
-        <line x1={ends[0]!.x} y1={ends[0]!.y} x2={ends[1]!.x} y2={ends[1]!.y} stroke={color} strokeWidth={4*markerScale} strokeLinecap="round"/>
-        {ends.map((point,i)=><circle key={i} cx={point!.x} cy={point!.y} r={8*markerScale} fill="#263238" stroke={color} strokeWidth={3*markerScale}/>)}
-        {center&&<circle cx={center.x} cy={center.y} r={7*markerScale} fill="#22D3EE" stroke="#0f172a" strokeWidth={3*markerScale}/>}
+        <line x1={ends[0]!.x} y1={ends[0]!.y} x2={ends[1]!.x} y2={ends[1]!.y} stroke="#17212a" strokeWidth="8" strokeLinecap="round"/>
+        <line x1={ends[0]!.x} y1={ends[0]!.y} x2={ends[1]!.x} y2={ends[1]!.y} stroke={color} strokeWidth="4" strokeLinecap="round"/>
+        {ends.map((point,i)=><circle key={i} cx={point!.x} cy={point!.y} r="8" fill="#263238" stroke={color} strokeWidth="3"/>)}
+        {center&&<circle cx={center.x} cy={center.y} r="7" fill="#22D3EE" stroke="#0f172a" strokeWidth="3"/>}
       </g>}
-      <circle cx={active.x} cy={active.y} r={15*markerScale} fill="none" stroke="white" strokeWidth={4*markerScale}/>
-      <circle cx={active.x} cy={active.y} r={6*markerScale} fill="#FBBF24" stroke="#111827" strokeWidth={2*markerScale}/>
+      <circle cx={active.x} cy={active.y} r="15" fill="none" stroke="white" strokeWidth="4"/>
+      <circle cx={active.x} cy={active.y} r="6" fill="#FBBF24" stroke="#111827" strokeWidth="2"/>
     </svg>
-    <small className="block px-1 pt-1 text-[var(--pw-muted)]">X-ray contoh{flip?" · orientasi cermin":""} · cocokkan titik pada foto aktif. <a href={radiograph.sourceUrl} target="_blank" rel="noreferrer" className="underline">{radiograph.credit}</a> · <a href={radiograph.licenseUrl} target="_blank" rel="noreferrer" className="underline">{radiograph.license}</a></small>
+    <small className="block px-1 pt-1 text-[var(--pw-muted)]">Ilustrasi · cocokkan titik pada X-ray aktif.</small>
   </details>;
 }
 

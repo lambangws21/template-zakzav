@@ -1474,20 +1474,16 @@ test("saved resection guides retain the original cut orientation and separately 
 test("primary coronal wizard tracks cortical progress and active illustration points", () => {
   const { coronalLandmarkProgress, coronalWorkflowMetrics } =
     loadModule("workspace");
-  const { coronalGuidePoint, coronalGuideImage } = loadModule("demo");
+  const { coronalGuidePoint } = loadModule("demo");
   for (const mode of ["ap", "long"]) {
     for (const method of ["cortex", "cortex3", "manual"]) {
       for (const key of coronalLandmarkProgress(null, mode, method).keys) {
         for (const side of ["L", "R"]) {
-          const guide = coronalGuideImage(mode, side);
-          const medialLeft = coronalGuidePoint(key, side, true, mode);
-          const medialRight = coronalGuidePoint(key, side, false, mode);
+          const medialLeft = coronalGuidePoint(key, side, true);
+          const medialRight = coronalGuidePoint(key, side, false);
           assert.ok(medialLeft && medialRight, key);
-          assert.equal(medialLeft.x + medialRight.x, guide.width);
+          assert.equal(medialLeft.x + medialRight.x, 1024);
           assert.equal(medialLeft.y, medialRight.y);
-          assert.ok(medialLeft.x >= 0 && medialLeft.x <= guide.width && medialLeft.y >= 0 && medialLeft.y <= guide.height, key);
-          assert.match(guide.src, /\.jpg$/);
-          assert.ok(guide.sourceUrl && guide.licenseUrl);
         }
       }
     }

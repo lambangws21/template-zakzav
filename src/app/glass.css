@@ -53,3 +53,17 @@
     --soft-inset-bg: var(--glass-base);
   }
 }
+
+/* Solid surfaces avoid repeated GPU backdrop filtering on touch devices. */
+@media (max-width: 900px), (pointer: coarse) {
+  :is(.glass-panel, [role="dialog"], .simple-layer-settings-modal,
+      .layer-template-popover, .layer-floating-toolbar, .hka-result-modal) {
+    background: var(--glass-base) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16) !important;
+    --soft-surface-bg: var(--glass-base);
+    --soft-raised-bg: var(--glass-base);
+    --soft-inset-bg: var(--glass-base);
+  }
+}

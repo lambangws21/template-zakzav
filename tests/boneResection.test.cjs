@@ -142,11 +142,17 @@ test("locked plane survives serialization, undo and redo of one drag on both sid
 test("uncalibrated result exports angles only and calibrated canvas draws the signed distances", () => {
   const plan = initialPlan(300, 400, true, false);
   plan.confirmed = true;
-  const labels = [], fonts = [], state = [];
+  const labels = [],
+    fonts = [],
+    state = [];
   const noop = () => {};
   const ctx = {
-    save() { state.push(this.font); },
-    restore() { this.font = state.pop(); },
+    save() {
+      state.push(this.font);
+    },
+    restore() {
+      this.font = state.pop();
+    },
     beginPath: noop,
     closePath: noop,
     clip: noop,
@@ -157,7 +163,10 @@ test("uncalibrated result exports angles only and calibrated canvas draws the si
     lineTo: noop,
     setLineDash: noop,
     measureText: () => ({ width: 10 }),
-    fillText(t) { labels.push(t); fonts.push(this.font); },
+    fillText(t) {
+      labels.push(t);
+      fonts.push(this.font);
+    },
     arc: noop,
     canvas: { height: 400 },
   };
@@ -168,7 +177,8 @@ test("uncalibrated result exports angles only and calibrated canvas draws the si
   };
   // Every reading now sits on the bone it describes: one plate per bone, and
   // no second copy at the canvas edge.
-  const degrees = () => labels.filter((t) => t.includes("°") && !t.startsWith("VCA ≈"));
+  const degrees = () =>
+    labels.filter((t) => t.includes("°") && !t.startsWith("VCA ≈"));
   const inline = () =>
     labels.filter((t) => /valgus|varus|netral/.test(t)).sort();
   for (const tab of ["Anatomy", "Cutting"]) {
@@ -184,8 +194,14 @@ test("uncalibrated result exports angles only and calibrated canvas draws the si
       labels.some((t) => t.includes("mm")),
       true,
     );
-    assert.equal(fonts[labels.findIndex(t => t.startsWith("aLDFA"))], "600 11px system-ui");
-    assert.equal(fonts[labels.findIndex(t => t.startsWith("VCA ≈"))], "700 13px system-ui");
+    assert.equal(
+      fonts[labels.findIndex((t) => t.startsWith("aLDFA"))],
+      "600 11px system-ui",
+    );
+    assert.equal(
+      fonts[labels.findIndex((t) => t.startsWith("VCA ≈"))],
+      "700 13px system-ui",
+    );
   }
   // M and L captions were removed outside the Anatomy tab, where the points
   // are not draggable anyway.
@@ -464,20 +480,31 @@ test("X: dimension lines and dashed candidate share projection points without ch
     };
   const segments = [];
   const noop = () => {};
-  let start, dash, path=[];
+  let start,
+    dash,
+    path = [];
   const ctx = {
     save: noop,
     restore: noop,
-    beginPath: () => {path=[];},
+    beginPath: () => {
+      path = [];
+    },
     closePath: noop,
     clip: noop,
     fill: noop,
     arc: noop,
-    stroke: () => segments.push(...path.map(s=>({...s,dash,color:ctx.strokeStyle,width:ctx.lineWidth}))),
+    stroke: () =>
+      segments.push(
+        ...path.map((s) => ({
+          ...s,
+          dash,
+          color: ctx.strokeStyle,
+          width: ctx.lineWidth,
+        })),
+      ),
     fillRect: noop,
     moveTo: (x, y) => (start = { x, y }),
-    lineTo: (x, y) =>
-      path.push({ start, end: { x, y } }),
+    lineTo: (x, y) => path.push({ start, end: { x, y } }),
     setLineDash: (v) => (dash = v),
     measureText: () => ({ width: 40 }),
     fillText: noop,
@@ -489,7 +516,7 @@ test("X: dimension lines and dashed candidate share projection points without ch
   assert.equal(dashed.length, 2);
   near(dot(sub(dashed[0].start, q.origin), q.normal), 0);
   // Each endpoint has a dimension line and two end ticks.
-  const marks = segments.filter((s) => Math.abs(s.width-1.3)<1e-8);
+  const marks = segments.filter((s) => Math.abs(s.width - 1.3) < 1e-8);
   assert.equal(marks.length, 12);
   near(dot(sub(marks[0].end, q.origin), q.normal), 0);
   near(dot(sub(marks[0].end, marks[0].start), q.cut), 0);
@@ -503,7 +530,10 @@ test("X: dimension lines and dashed candidate share projection points without ch
   };
   segments.length = 0;
   boneOverlay(ctx, p, 1, (x, y) => ({ x, y }), "Result");
-  assert.equal(segments.filter((s) => Math.abs(s.width-1.3)<1e-8).length, 6);
+  assert.equal(
+    segments.filter((s) => Math.abs(s.width - 1.3) < 1e-8).length,
+    6,
+  );
 });
 
 test("dragging the cut endpoint uses the same image normal as its segment", () => {
@@ -630,92 +660,166 @@ test("the reading plate is draggable and never moves the anatomy it describes", 
 });
 
 test("Persona reference replaces legacy preset metadata while preserving saved geometry", () => {
-  const { profile, withResectionReference, report } = require("../src/lib/hka/boneResection.mjs");
+  const {
+    profile,
+    withResectionReference,
+    report,
+  } = require("../src/lib/hka/boneResection.mjs");
   const current = initialPlan(400, 600, true, false);
   assert.equal(current.profile, "zimmer-persona-primary");
   assert.deepEqual(current.instrument.stylus, [2, 10]);
-  assert.deepEqual(current.instrument.valgus, [0,1,2,3,4,5,6,7,8,9]);
+  assert.deepEqual(current.instrument.valgus, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.equal(current.femur.depth, 10);
   assert.equal(current.tibia.depth, 10);
-  const legacy = {...current, profile:"legacy-profile", instrument:{valgus:[0,3,5],stylus:[2,9]}, tibia:{...current.tibia,depth:9}};
+  const legacy = {
+    ...current,
+    profile: "legacy-profile",
+    instrument: { valgus: [0, 3, 5], stylus: [2, 9] },
+    tibia: { ...current.tibia, depth: 9 },
+  };
   const migrated = withResectionReference(legacy);
   assert.equal(migrated.profile, profile.id);
-  assert.deepEqual(migrated.instrument.stylus, [2,10]);
+  assert.deepEqual(migrated.instrument.stylus, [2, 10]);
   assert.equal(migrated.tibia.depth, 9);
   assert.deepEqual(migrated.femur, legacy.femur);
-  assert.deepEqual(solve(migrated.tibia,false,true,0.3),solve(legacy.tibia,false,true,0.3));
-  assert.equal(report(legacy,0.3,"L",false).techniqueReference.url, profile.url);
+  assert.deepEqual(
+    solve(migrated.tibia, false, true, 0.3),
+    solve(legacy.tibia, false, true, 0.3),
+  );
+  assert.equal(
+    report(legacy, 0.3, "L", false).techniqueReference.url,
+    profile.url,
+  );
   assert.equal(legacy.profile, "legacy-profile");
 });
 
 test("visible cut handles move level and rotate guide while respecting locks", () => {
-  const {pickBoneHandle}=require("../src/lib/hka/boneOverlay.mjs");
-  for(const left of [true,false]){
-    const p=initialPlan(400,600,left,false);p.confirmed=true;
-    const hits=boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Cutting");
-    const angle=hits.find(h=>h.name==="femur"&&h.key==="plane-angle");
-    const depth=hits.find(h=>h.name==="femur"&&h.key==="plane"&&!h.end);
-    assert.ok(angle&&depth);
-    assert.equal(pickBoneHandle(hits,angle,false).key,"plane-angle");
-    const b=p.femur,ray=sub(angle.imagePoint,angle.pivot);
-    const moved=moveHandle(b,"plane-angle",sub(rotate(ray,left?-5:5),ray),angle.normal,angle);
-    near(moved.angle,b.angle+5);assert.equal(moved.depth,b.depth);assert.equal(moved.m,b.m);
-    const shifted=moveHandle(b,"plane",depth.normal,depth.normal);
-    near(shifted.offset,b.offset+1);near(shifted.angle,b.angle);
-    p.femur.layers.Cut.locked=true;
-    assert.ok(!boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Cutting").some(h=>h.name==="femur"&&h.key.startsWith("plane")));
+  const { pickBoneHandle } = require("../src/lib/hka/boneOverlay.mjs");
+  for (const left of [true, false]) {
+    const p = initialPlan(400, 600, left, false);
+    p.confirmed = true;
+    const hits = boneOverlay(null, p, 0.5, (x, y) => ({ x, y }), "Cutting");
+    const angle = hits.find(
+      (h) => h.name === "femur" && h.key === "plane-angle",
+    );
+    const depth = hits.find(
+      (h) => h.name === "femur" && h.key === "plane" && !h.end,
+    );
+    assert.ok(angle && depth);
+    assert.equal(pickBoneHandle(hits, angle, false).key, "plane-angle");
+    const b = p.femur,
+      ray = sub(angle.imagePoint, angle.pivot);
+    const moved = moveHandle(
+      b,
+      "plane-angle",
+      sub(rotate(ray, left ? -5 : 5), ray),
+      angle.normal,
+      angle,
+    );
+    near(moved.angle, b.angle + 5);
+    assert.equal(moved.depth, b.depth);
+    assert.equal(moved.m, b.m);
+    const shifted = moveHandle(b, "plane", depth.normal, depth.normal);
+    near(shifted.offset, b.offset + 1);
+    near(shifted.angle, b.angle);
+    p.femur.layers.Cut.locked = true;
+    assert.ok(
+      !boneOverlay(null, p, 0.5, (x, y) => ({ x, y }), "Cutting").some(
+        (h) => h.name === "femur" && h.key.startsWith("plane"),
+      ),
+    );
   }
 });
 
 test("anatomy canvas exposes cut handles and pixel thickness before calibration", () => {
-  const p=initialPlan(400,600,true,false);p.confirmed=true;p.needsReview=false;
-  const handles=boneOverlay(null,p,null,(x,y)=>({x,y}),"Anatomy");
-  for(const name of ["femur","tibia"]){
-    assert.ok(handles.some(h=>h.name===name&&h.key==="plane"&&!h.end));
-    assert.ok(handles.some(h=>h.name===name&&h.key==="plane-angle"));
+  const p = initialPlan(400, 600, true, false);
+  p.confirmed = true;
+  p.needsReview = false;
+  const handles = boneOverlay(null, p, null, (x, y) => ({ x, y }), "Anatomy");
+  for (const name of ["femur", "tibia"]) {
+    assert.ok(
+      handles.some((h) => h.name === name && h.key === "plane" && !h.end),
+    );
+    assert.ok(handles.some((h) => h.name === name && h.key === "plane-angle"));
   }
-  const labels=[];let clips=0;
-  const noop=()=>{};
-  const ctx={save:noop,restore:noop,beginPath:noop,closePath:noop,clip:()=>clips++,fill:noop,stroke:noop,arc:noop,moveTo:noop,lineTo:noop,setLineDash:noop,measureText:()=>({width:35}),fillText:t=>labels.push(t),canvas:{width:400,height:600}};
-  p.femur.offset=20;p.tibia.offset=20;
-  boneOverlay(ctx,p,null,(x,y)=>({x,y}),"Anatomy");
-  assert.ok(clips>0);
-  assert.ok(labels.some(t=>/^M .* px$/.test(t)));
-  assert.ok(!labels.some(t=>/ mm$/.test(t)));
+  const labels = [];
+  let clips = 0;
+  const noop = () => {};
+  const ctx = {
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    closePath: noop,
+    clip: () => clips++,
+    fill: noop,
+    stroke: noop,
+    arc: noop,
+    moveTo: noop,
+    lineTo: noop,
+    setLineDash: noop,
+    measureText: () => ({ width: 35 }),
+    fillText: (t) => labels.push(t),
+    canvas: { width: 400, height: 600 },
+  };
+  p.femur.offset = 20;
+  p.tibia.offset = 20;
+  boneOverlay(ctx, p, null, (x, y) => ({ x, y }), "Anatomy");
+  assert.ok(clips > 0);
+  assert.ok(labels.some((t) => /^M .* px$/.test(t)));
+  assert.ok(!labels.some((t) => / mm$/.test(t)));
 });
 
 test("resection snapshots contain separately colored bone bands and preserve legacy landmarks", () => {
-  const {withResectionDisplay}=require("../src/lib/hka/boneResection.mjs");
-  const {boneResectionBands}=require("../src/lib/hka/boneOverlay.mjs");
-  const p=initialPlan(400,600,true,false);p.confirmed=true;
-  const bands=boneResectionBands(p,.3);
-  assert.equal(bands.length,2);assert.notEqual(bands[0].color,bands[1].color);
-  const before=JSON.stringify(p.femur.m);
-  const legacy={...p,resectionColorVersion:undefined,tibia:{...p.tibia,layers:{...p.tibia.layers,Cut:{...p.tibia.layers.Cut,color:"#22C55E"}}}};
-  const upgraded=withResectionDisplay(legacy);
-  assert.notEqual(upgraded.tibia.layers.Cut.color,upgraded.femur.layers.Cut.color);
-  assert.equal(JSON.stringify(upgraded.femur.m),before);
-  assert.equal(boneResectionBands({...p,needsReview:true},.3).length,0);
+  const { withResectionDisplay } = require("../src/lib/hka/boneResection.mjs");
+  const { boneResectionBands } = require("../src/lib/hka/boneOverlay.mjs");
+  const p = initialPlan(400, 600, true, false);
+  p.confirmed = true;
+  const bands = boneResectionBands(p, 0.3);
+  assert.equal(bands.length, 2);
+  assert.notEqual(bands[0].color, bands[1].color);
+  const before = JSON.stringify(p.femur.m);
+  const legacy = {
+    ...p,
+    resectionColorVersion: undefined,
+    tibia: {
+      ...p.tibia,
+      layers: {
+        ...p.tibia.layers,
+        Cut: { ...p.tibia.layers.Cut, color: "#22C55E" },
+      },
+    },
+  };
+  const upgraded = withResectionDisplay(legacy);
+  assert.notEqual(
+    upgraded.tibia.layers.Cut.color,
+    upgraded.femur.layers.Cut.color,
+  );
+  assert.equal(JSON.stringify(upgraded.femur.m), before);
+  assert.equal(boneResectionBands({ ...p, needsReview: true }, 0.3).length, 0);
 });
 
 test("legacy anatomy palettes migrate separately while retaining geometry and custom colors", () => {
   const { withResectionDisplay } = require("../src/lib/hka/boneResection.mjs");
   const p = initialPlan(400, 600, true, false);
-  const oldLayers = bone => ({
+  const oldLayers = (bone) => ({
     ...bone.layers,
     Axis: { ...bone.layers.Axis, color: "#38BDF8" },
     Reference: { ...bone.layers.Reference, color: "#38BDF8" },
     Joint: { ...bone.layers.Joint, color: "#EF4444" },
   });
   const legacy = {
-    ...p, resectionColorVersion: 1,
+    ...p,
+    resectionColorVersion: 1,
     femur: { ...p.femur, layers: oldLayers(p.femur) },
     tibia: { ...p.tibia, layers: oldLayers(p.tibia) },
   };
   legacy.femur.layers.Guide.color = "#123456";
   const updated = withResectionDisplay(legacy);
   for (const layer of ["Axis", "Reference", "Joint", "Cut"])
-    assert.notEqual(updated.femur.layers[layer].color, updated.tibia.layers[layer].color);
+    assert.notEqual(
+      updated.femur.layers[layer].color,
+      updated.tibia.layers[layer].color,
+    );
   assert.equal(updated.femur.layers.Guide.color, "#123456");
   assert.deepEqual(updated.femur.m, legacy.femur.m);
   assert.deepEqual(updated.tibia.a, legacy.tibia.a);
@@ -723,76 +827,178 @@ test("legacy anatomy palettes migrate separately while retaining geometry and cu
 });
 
 test("shaft center is a third draggable point and follows axis lock", () => {
-  const p = initialPlan(400,600,true,false);
+  const p = initialPlan(400, 600, true, false);
   p.confirmed = true;
   const b = p.femur;
-  const point = { x:(b.a.x+b.b.x)/2, y:(b.a.y+b.b.y)/2 };
-  const handles = boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Anatomy");
-  const center = handles.find(h=>h.name==="femur" && h.key==="axis" && !h.end);
-  assert.deepEqual({x:center.x,y:center.y},point);
-  const moved = moveHandle(b,center.key,{x:7,y:-3});
-  assert.deepEqual(moved.a,{x:b.a.x+7,y:b.a.y-3});
-  assert.deepEqual(moved.b,{x:b.b.x+7,y:b.b.y-3});
-  assert.deepEqual(moved.m,b.m);
+  const point = { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 };
+  const handles = boneOverlay(null, p, 0.5, (x, y) => ({ x, y }), "Anatomy");
+  const center = handles.find(
+    (h) => h.name === "femur" && h.key === "axis" && !h.end,
+  );
+  assert.deepEqual({ x: center.x, y: center.y }, point);
+  const moved = moveHandle(b, center.key, { x: 7, y: -3 });
+  assert.deepEqual(moved.a, { x: b.a.x + 7, y: b.a.y - 3 });
+  assert.deepEqual(moved.b, { x: b.b.x + 7, y: b.b.y - 3 });
+  assert.deepEqual(moved.m, b.m);
   p.femur.layers.Axis.locked = true;
-  assert.ok(!boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Anatomy").some(h=>h.name==="femur" && h.key==="axis"));
+  assert.ok(
+    !boneOverlay(null, p, 0.5, (x, y) => ({ x, y }), "Anatomy").some(
+      (h) => h.name === "femur" && h.key === "axis",
+    ),
+  );
 });
 
 test("anatomical axis has three editable cortical centers on the existing bone overlay", () => {
-  const {startCortexAxis} = require("../src/lib/hka/boneResection.mjs");
-  const p = initialPlan(400,600,true,false);
+  const { startCortexAxis } = require("../src/lib/hka/boneResection.mjs");
+  const p = initialPlan(400, 600, true, false);
   p.confirmed = true;
-  p.femur = startCortexAxis(p.femur,p.left);
+  p.femur = startCortexAxis(p.femur, p.left);
   const b = p.femur;
-  const handles = boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Anatomy");
-  for (let i=0;i<3;i++) {
-    const pair=b.axisCortex[i];
-    for (const key of ["medial","lateral","center"]) {
-      const handle = handles.find(h=>h.name==="femur" && h.key==="cortex-"+i+"-"+key);
-      assert.ok(handle, "missing "+i+"-"+key);
-      if(key==="center") {
-        near(handle.x,(pair.medial.x+pair.lateral.x)/2);
-        near(handle.y,(pair.medial.y+pair.lateral.y)/2);
+  const handles = boneOverlay(null, p, 0.5, (x, y) => ({ x, y }), "Anatomy");
+  for (let i = 0; i < 3; i++) {
+    const pair = b.axisCortex[i];
+    for (const key of ["medial", "lateral", "center"]) {
+      const handle = handles.find(
+        (h) => h.name === "femur" && h.key === "cortex-" + i + "-" + key,
+      );
+      assert.ok(handle, "missing " + i + "-" + key);
+      if (key === "center") {
+        near(handle.x, (pair.medial.x + pair.lateral.x) / 2);
+        near(handle.y, (pair.medial.y + pair.lateral.y) / 2);
       }
     }
   }
-  const shifted = moveHandle(b,"cortex-1-medial",{x:20,y:10});
-  assert.deepEqual(shifted.axisCortex[1].lateral,b.axisCortex[1].lateral);
-  assert.notDeepEqual(shifted.a,b.a);
-  assert.deepEqual(shifted.m,b.m);
-  assert.equal(shifted.depth,b.depth);
-  const centered = moveHandle(shifted,"cortex-1-center",{x:7,y:5});
-  for (const side of ["medial","lateral"]) {
-    near(centered.axisCortex[1][side].x,shifted.axisCortex[1][side].x+7);
-    near(centered.axisCortex[1][side].y,shifted.axisCortex[1][side].y+5);
+  const shifted = moveHandle(b, "cortex-1-medial", { x: 20, y: 10 });
+  assert.deepEqual(shifted.axisCortex[1].lateral, b.axisCortex[1].lateral);
+  assert.notDeepEqual(shifted.a, b.a);
+  assert.deepEqual(shifted.m, b.m);
+  assert.equal(shifted.depth, b.depth);
+  const centered = moveHandle(shifted, "cortex-1-center", { x: 7, y: 5 });
+  for (const side of ["medial", "lateral"]) {
+    near(centered.axisCortex[1][side].x, shifted.axisCortex[1][side].x + 7);
+    near(centered.axisCortex[1][side].y, shifted.axisCortex[1][side].y + 5);
   }
-  assert.deepEqual(centered.axisCortex[0],shifted.axisCortex[0]);
-  const moved = moveHandle(centered,"axis",{x:3,y:8});
-  near(moved.a.x,centered.a.x+3); near(moved.b.y,centered.b.y+8);
-  assert.deepEqual(JSON.parse(JSON.stringify(moved)).axisCortex,moved.axisCortex);
+  assert.deepEqual(centered.axisCortex[0], shifted.axisCortex[0]);
+  const moved = moveHandle(centered, "axis", { x: 3, y: 8 });
+  near(moved.a.x, centered.a.x + 3);
+  near(moved.b.y, centered.b.y + 8);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(moved)).axisCortex,
+    moved.axisCortex,
+  );
   p.femur.layers.Axis.locked = true;
-  assert.ok(!boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Anatomy").some(h=>h.name==="femur" && h.key.startsWith("cortex-")));
+  assert.ok(
+    !boneOverlay(null, p, 0.5, (x, y) => ({ x, y }), "Anatomy").some(
+      (h) => h.name === "femur" && h.key.startsWith("cortex-"),
+    ),
+  );
 });
 
 test("two cortical diameter bars determine the axis using their two automatic centers", () => {
-  const {startCortexAxis} = require("../src/lib/hka/boneResection.mjs");
-  const p = initialPlan(400,600,true,false);
+  const { startCortexAxis } = require("../src/lib/hka/boneResection.mjs");
+  const p = initialPlan(400, 600, true, false);
   p.confirmed = true;
-  p.femur = startCortexAxis(p.femur,p.left,2);
+  p.femur = startCortexAxis(p.femur, p.left, 2);
   const b = p.femur;
-  assert.equal(b.axisCortex.length,2);
-  const handles = boneOverlay(null,p,0.5,(x,y)=>({x,y}),"Anatomy").filter(h=>h.name==="femur" && h.key.startsWith("cortex-"));
-  assert.equal(handles.length,6);
-  const moved = moveHandle(b,"cortex-0-medial",{x:12,y:4});
+  assert.equal(b.axisCortex.length, 2);
+  const handles = boneOverlay(
+    null,
+    p,
+    0.5,
+    (x, y) => ({ x, y }),
+    "Anatomy",
+  ).filter((h) => h.name === "femur" && h.key.startsWith("cortex-"));
+  assert.equal(handles.length, 6);
+  const moved = moveHandle(b, "cortex-0-medial", { x: 12, y: 4 });
   const pair = moved.axisCortex[0];
-  near(moved.a.x,(pair.medial.x+pair.lateral.x)/2);
-  near(moved.a.y,(pair.medial.y+pair.lateral.y)/2);
-  assert.deepEqual(moved.b,b.b);
-  const three = startCortexAxis(moved,true,3);
-  assert.deepEqual(three.axisCortex[0],moved.axisCortex[0]);
-  assert.deepEqual(three.axisCortex[2],moved.axisCortex[1]);
-  const back = startCortexAxis(three,true,2);
-  assert.deepEqual(back.axisCortex,moved.axisCortex);
-  near(back.a.x,moved.a.x);
-  near(back.b.y,moved.b.y);
+  near(moved.a.x, (pair.medial.x + pair.lateral.x) / 2);
+  near(moved.a.y, (pair.medial.y + pair.lateral.y) / 2);
+  assert.deepEqual(moved.b, b.b);
+  const three = startCortexAxis(moved, true, 3);
+  assert.deepEqual(three.axisCortex[0], moved.axisCortex[0]);
+  assert.deepEqual(three.axisCortex[2], moved.axisCortex[1]);
+  const back = startCortexAxis(three, true, 2);
+  assert.deepEqual(back.axisCortex, moved.axisCortex);
+  near(back.a.x, moved.a.x);
+  near(back.b.y, moved.b.y);
+});
+
+test("a narrow canvas keeps the reading inside it and drops the plan rows", () => {
+  const p = model({ mode: "off" });
+  const project = (x, y) => ({ x: x + 900, y });
+  const narrow = { w: 340, h: 420 };
+  const wide = { w: 1100, h: 700 };
+  const labels = [];
+  const noop = () => {};
+  const ctx = (view) => ({
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    closePath: noop,
+    clip: noop,
+    rect: noop,
+    fill: noop,
+    stroke: noop,
+    fillRect: noop,
+    moveTo: noop,
+    lineTo: noop,
+    setLineDash: noop,
+    arc: noop,
+    createLinearGradient: () => ({ addColorStop: noop }),
+    measureText: (t) => ({ width: t.length * 6 }),
+    fillText: (t) => labels.push(t),
+    canvas: {
+      clientWidth: view.w,
+      clientHeight: view.h,
+      width: view.w,
+      height: view.h,
+    },
+  });
+  const draw = (view) => {
+    labels.length = 0;
+    boneOverlay(ctx(view), p, 1, project, "Result", undefined, view);
+    return labels.slice();
+  };
+  // Wide: measurement row plus the plan row for each bone.
+  const w = draw(wide);
+  assert.ok(w.some((t) => /aLDFA/.test(t)));
+  assert.ok(
+    w.some((t) => /^→/.test(t)),
+    "plan row present when there is room",
+  );
+  // Narrow: the measurement survives, the plan rows and the VCA line do not,
+  // because the result panel already carries them.
+  const n = draw(narrow);
+  assert.ok(n.some((t) => /aLDFA/.test(t)));
+  assert.deepEqual(
+    n.filter((t) => /^→/.test(t)),
+    [],
+  );
+  assert.deepEqual(
+    n.filter((t) => /VCA ≈/.test(t)),
+    [],
+  );
+  assert.ok(n.length < w.length);
+
+  // The projection pushes the reading far off the right edge; it must come
+  // back inside, and the grab target must come back with it.
+  const handle = boneOverlay(
+    null,
+    p,
+    1,
+    project,
+    "Result",
+    undefined,
+    narrow,
+  ).find((h) => h.key === "tag");
+  assert.ok(handle, "reading still grabbable");
+  assert.ok(handle.x >= 0 && handle.x < narrow.w, "handle x " + handle.x);
+  assert.ok(handle.y >= 0 && handle.y < narrow.h, "handle y " + handle.y);
+  // Hit testing and drawing must agree, or the text is visible but dead.
+  const drawn = [];
+  const probe = ctx(narrow);
+  probe.fillText = (t, x, y) => drawn.push({ t, x, y });
+  boneOverlay(probe, p, 1, project, "Result", undefined, narrow);
+  const femur = drawn.find((d) => /aLDFA/.test(d.t));
+  assert.ok(Math.abs(femur.x - handle.x) < 1e-9, femur.x + " vs " + handle.x);
 });

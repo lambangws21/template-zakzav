@@ -2200,8 +2200,19 @@
 .bonePanel :is(p,div) { margin: 3px 0; }
 .bonePanel footer { color: var(--pw-accent); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 @media(max-width: 850px), (pointer:coarse) {
-  .bonePanel { --bone-control: 32px; top: auto; bottom: 6px; max-height: 49%; width: calc(100% - 16px); }
+  /* 44px controls need a floor, or a short phone leaves no room for content
+     once the fixed rows are placed. The short-viewport rule below still wins. */
+  .bonePanel { --bone-control: 44px; top: auto; bottom: 6px; max-height: max(49%, 340px); width: calc(100% - 16px); }
   .bonePanel :is(button, select) { font-size: 11px; }
+  .bonePanel .boneActions button { width: 44px; }
+  .bonePanel label:has(> input[type=checkbox]) { min-height: var(--bone-control); }
+  /* The action bar is the way out of every step, so it is the one row that
+     must never be what overflows. Let the readings and results absorb the
+     squeeze instead: both already scroll on their own. */
+  .bonePanel { overflow: hidden; }
+  .bonePanel > .boneActions { flex: 0 0 auto; }
+  .bonePanel > section { min-height: 0; }
+  .bonePanel footer { min-height: 0; max-height: 34%; }
 }
 @media(max-height:540px) { .bonePanel { width: min(276px, 95%); max-height: 92%; overflow: auto; } }
 .bonePanel .boneSteps {
@@ -2516,6 +2527,11 @@
 }
 .resectionHint { display: block; padding: 3px 2px; color: var(--pw-muted); font-size: 10px; line-height: 1.3; }
 
+@media (pointer: coarse), (max-width: 900px) {
+  .coronalPanel :is(button, summary, [role="tab"]) { min-height: 44px; }
+  .coronalPanel label:has(> input[type=checkbox]) { min-height: 44px; }
+  .coronalPanel [data-coronal-expand] { min-width: 44px; }
+}
 .coronalPanel [data-coronal-expand] { display: none; }
 @media (max-width: 900px) {
   .coronalPanel [data-coronal-expand] { display: inline-flex; align-items: center; justify-content: center; }
@@ -2535,3 +2551,416 @@
 .workspace .measurementItem[data-estimated="true"] .measurementMain > b { color: #facc15; }
 .estimatedLabel { display: block; color: #facc15; font-size: 9px; font-weight: 500; }
 .measurementLogHeader button:focus-visible { outline: 2px solid var(--pw-accent); outline-offset: 2px; }
+
+/* Mobile panels share readable controls, a single scrolling body and fixed actions. */
+.implantGrid > .catalogMore {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+  color: var(--pw-accent);
+  background: var(--pw-panel);
+}
+@media (max-width: 900px), (pointer: coarse) {
+  .workspace :is(.analysisResultBadge, .planningStartCard, .canvasGuide, .mobileNav) {
+    background: var(--pw-panel);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none;
+  }
+}
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .workspace .modalBackdrop:not(.objectSettingBackdrop) {
+    position: fixed;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  .workspace[data-procedure] .modalPanel:not(.objectSettingModal) {
+    --modal-button-size: 44px;
+    width: min(100%, 460px);
+    max-height: min(84dvh, calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    min-width: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    border-radius: 14px;
+  }
+  .workspace .modalPanel > header,
+  .workspace .modalPanel > footer { padding: 8px 12px; flex-wrap: wrap; }
+  .workspace .modalPanel > header h2 { font-size: 16px; line-height: 1.3; }
+  .workspace .modalPanel > header .button { margin-left: auto; }
+  .workspace .modalPanel > footer .button { flex: 1 1 112px; min-height: 44px; font-size: 13px; }
+  .workspace .modalPanel :is(.button, .measurementModeControl button, .implantTabs button, .zimmerSourceTabs button) {
+    min-height: 44px;
+    font-size: 13px;
+  }
+  .workspace .modalPanel :is(label, .measurementNameField, .measurementFieldGrid label) { font-size: 13px; }
+  .workspace .modalPanel :is(input:not([type="checkbox"]):not([type="range"]), select) { font-size: 16px; min-height: 44px; }
+  .workspace .modalPanel .implantBrowserBody { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .workspace .modalPanel .implantGrid { grid-template-columns: minmax(0, 1fr); overflow: visible; padding: 6px 12px 12px; }
+  .workspace .modalPanel .implantGrid > button:not(.catalogMore) { grid-template-columns: 60px minmax(0, 1fr); min-height: 78px; gap: 10px; padding: 8px; font-size: 13px; }
+  .workspace .modalPanel .implantGrid > button img { width: 60px; height: 60px; }
+  .workspace .modalPanel .implantGrid > button :is(small, em) { font-size: 12px; margin-top: 3px; }
+  .workspace .modalPanel .groupModalBody { padding: 12px; }
+  .workspace .modalPanel .groupObjectRow { min-height: 44px; }
+  .workspace .modalPanel .exportOptions { padding: 12px; }
+  .workspace .modalPanel .exportOptions > button { min-width: 0; white-space: normal; }
+  .workspace[data-procedure] .objectSettingModal {
+    --modal-button-size: 40px;
+    width: min(360px, calc(100vw - 16px));
+    max-height: min(55dvh, calc(100dvh - 100px - env(safe-area-inset-bottom)));
+    font-size: 13px;
+  }
+  .workspace .objectSettingModal .measurementModalBody { padding: 10px; }
+  .workspace .objectSettingModal :is(.objectValueRow, .lineWidthControl, .lineColorControl) { font-size: 12px; }
+  .workspace .objectSettingModal .lineObjectSetting .measurementModeControl button { min-height: 40px; }
+  .workspace .sheet[data-section="log"] .sheetHeader > .button { min-width: 40px; min-height: 40px; flex-shrink: 0; }
+  .workspace .sheet[data-section="log"] .logSheetTitle { font-size: 13px; }
+  .workspace .sheet[data-section="log"] .handle { min-width: 0; flex: 1; }
+  .workspace .sheet[data-section="log"] .logTabs button { font-size: 11px; min-height: 44px; }
+  .workspace .sheet[data-section="log"] .measurementLogHeader { font-size: 13px; }
+  .workspace .sheet[data-section="log"] .measurementLogHeader button { min-height: 40px; }
+  .workspace .sheet[data-section="log"] .measurementItemName strong,
+  .workspace .sheet[data-section="log"] .measurementMain > b { font-size: 13px; }
+  .workspace .sheet[data-section="log"] .measurementItemActions .button { min-height: 40px; min-width: 40px; }
+  .workspace .sheet[data-section="log"] .measurementItem[data-summary="true"] .measurementMain { min-height: 44px; }
+  .workspace .sheetContent[data-section="log"] .logSearch input { min-height: 40px; font-size: 16px; }
+  .workspace .mobileNav button { min-height: 44px; }
+  .coronalPanel [role="tab"] { min-height: 44px; }
+}
+@media (max-width: 767px) {
+  .workspace .primaryResectionLayers summary { min-height: 42px; font-size: 12px; }
+  .workspace .analysisShowAll { min-height: 40px; font-size: 11px; background: var(--pw-panel); }
+  .workspace .analysisResultBadge { min-height: 44px; }
+  .workspace .analysisResultBadge strong { font-size: 11px; }
+  .workspace .analysisResultBadge b { font-size: 13px; }
+  .workspace .analysisResultBadge[data-highlight="true"] b { font-size: 15px; }
+}
+@media (max-width: 767px) {
+  .workspace .sheet[data-section="selection"] {
+    width: min(420px, calc(100vw - 16px));
+    max-height: min(36dvh, 310px);
+  }
+  .workspace .sheet[data-section="selection"][data-expanded="true"] { max-height: min(64dvh, 530px); }
+  .workspace .sheet[data-section="selection"] .sheetHeader { padding: 6px 8px; }
+  .workspace .sheet[data-section="selection"] .sheetHeader > .button { min-width: 40px; min-height: 40px; padding: 5px; }
+  .workspace .sheet[data-section="selection"] .selectionTitle strong { font-size: 13px; }
+  .workspace .sheetContent[data-section="selection"] .inspectorBody { padding: 6px 8px; gap: 6px; }
+  .workspace .sheetContent[data-section="selection"] :is(.inspectorBody,.inlinePanel) .button { min-height: 40px; min-width: 40px; font-size: 12px; }
+  .workspace .sheetContent[data-section="selection"] .stepper :is(button, input) { min-height: 40px; }
+  .workspace .sheetContent[data-section="selection"] :is(.propertySummary,.selectionSectionTitle,.imageAdjustments label) { font-size: 12px; }
+}
+@media (max-width: 767px) {
+  .workspace .preopMeasurementSummary {
+    background: var(--pw-panel);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none;
+  }
+  .workspace .tkaCanvasPanels {
+    top: 110px;
+    max-height: min(40dvh, calc(100% - 140px));
+  }
+}
+
+.practiceImagePicker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  width: min(260px, 100%);
+  padding: 9px;
+  border: 1px solid var(--pw-line);
+  border-radius: 10px;
+  color: var(--pw-text);
+  background: var(--pw-panel);
+  pointer-events: auto;
+  text-align: left;
+}
+.practiceImagePicker label { font-size: 12px; font-weight: 650; }
+.practiceImagePicker select { width: 100%; min-height: 44px; min-width: 0; color: var(--pw-text); background: var(--pw-raised); border: 1px solid var(--pw-line); border-radius: 6px; padding: 8px; font-size: 16px; }
+.practiceImagePicker small { color: var(--pw-muted); font-size: 10px; overflow-wrap: anywhere; }
+.practiceImagePicker a, .startHint a { text-decoration: underline; }
+.emptyCanvasActions:has(.practiceImagePicker) { flex-direction: column; align-items: stretch; width: min(260px, 100%); }
+@media (max-width: 767px) {
+  .workspace .planningStartCard[data-side-selected="true"] ol { display: none; }
+  .workspace .planningStartCard .startPrimaryAction { min-height: 44px; }
+}
+
+/* Controls occupy the surrounding workspace, rather than the radiograph. */
+.canvasColumn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--pw-panel);
+}
+.canvasColumn > .canvas { flex: 1 1 0; min-height: 0; }
+.canvasDock, .canvasDockBottom {
+  flex: 0 0 auto;
+  min-width: 0;
+  background: var(--pw-panel);
+  color: var(--pw-text);
+}
+.canvasDock { border-bottom: 1px solid var(--pw-line); }
+.canvasDockBottom { border-top: 1px solid var(--pw-line); }
+.dockPrimary, .dockFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+}
+.dockPrimary:empty { display: none; }
+.dockPrimary .button, .dockFooter .button {
+  min-height: 36px;
+  padding: 5px 9px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dockPrimary :is(.canvasImageMode, .canvasTka3DAction, .canvasThaToolbar, .canvasGroupButton, .resumeGuideButton, .firstMeasurement) {
+  position: static;
+  inset: auto;
+  transform: none;
+  z-index: auto;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.dockPrimary .canvasImageMode { flex: 0 0 auto; }
+.dockPrimary .canvasImageMode .tkaImageMode { margin: 0; }
+.dockPrimary .canvasImageMode button { min-height: 36px; padding-inline: 8px; font-size: 12px; }
+.dockPrimary :is(.canvasTka3DAction,.canvasThaToolbar,.firstMeasurement) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dockPrimary .canvasThaToolbar small { flex-basis: auto; }
+.dockPrimary .canvasGroupButton { background: var(--pw-raised); padding: 5px 9px; border: 1px solid var(--pw-line); }
+.dockLayerList, .dockDetails {
+  max-height: min(34dvh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px;
+  border-top: 1px solid var(--pw-line);
+}
+.dockLayerList .primaryResectionLayers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dockLayerList .primaryResectionLayers > small { flex: 1 0 100%; }
+.dockLayerList .primaryResectionLayers > section { flex: 1 1 145px; min-width: 0; margin: 0; border-color: var(--pw-line); }
+.canvasDock .planningStartCard {
+  position: static;
+  inset: auto;
+  width: auto;
+  max-height: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 8px 7px;
+  background: var(--pw-panel);
+  border: 0;
+  border-top: 1px solid var(--pw-line);
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.canvasDock .planningStartCard header { gap: 6px; }
+.canvasDock .planningStartCard ol { display: none; }
+.canvasDock .planningStartCard .startSideButtons { display: flex; gap: 5px; }
+.canvasDock .planningStartCard .startSideButtons button { min-height: 36px; min-width: 50px; padding-inline: 8px; }
+.canvasDock .planningStartCard .startPrimaryAction { width: auto; min-height: 36px; font-size: 12px; }
+.canvasDock .planningStartCard .startHint { display: none; }
+.canvasDockBottom .viewTools {
+  position: static;
+  inset: auto;
+  transform: none;
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: auto;
+}
+.canvasDockBottom .viewTools > span { font-size: 12px; }
+.canvasDockBottom .viewTools > button { min-width: 36px; min-height: 36px; }
+.canvasDockBottom .viewTools > button:last-child { padding-inline: 6px; }
+.dockDetails .tkaCanvasPanels {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  display: grid;
+  gap: 8px;
+}
+.dockDetails .analysisResultRail {
+  position: static;
+  inset: auto;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.dockDetails .analysisResultBadge { background: var(--pw-panel); box-shadow: none; backdrop-filter: none; }
+.dockDetails .resectionSummary,
+.dockDetails .preopMeasurementSummary {
+  position: static;
+  inset: auto;
+  transform: none;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  background: var(--pw-panel);
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.dockDetails .preopMeasurementSummary header { justify-content: space-between; }
+.dockDetails .planPanelScroll { overflow: visible; }
+.body[data-bone="true"] {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  grid-template-rows: minmax(0, 1fr);
+}
+.body[data-bone="true"] .toolRail[hidden] { display: none; }
+.boneDock {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--pw-panel);
+  border-inline-start: 1px solid var(--pw-line);
+}
+.boneDock > .bonePanel {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.workspace:has(.body[data-bone="true"]) .sheet,
+.workspace:has(.body[data-bone="true"]) .mobileNav { display: none; }
+.focus .canvasDock, .focus .canvasDockBottom { display: none; }
+
+@media (max-width: 1199px) {
+  /* The opened tools, selection and planning log reserve space in the page. */
+  .workspace .sheet[data-section] {
+    position: relative;
+    inset: auto;
+    order: 2;
+    align-self: stretch;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: auto;
+    max-height: min(36dvh, 320px);
+    margin: 0;
+    border-radius: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    box-shadow: none !important;
+  }
+  .workspace .sheet[data-section][data-expanded="true"] {
+    height: auto;
+    max-height: min(58dvh, 500px);
+  }
+}
+@media (max-width: 900px) {
+  .body[data-bone="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(140px, 45%) minmax(0, 1fr);
+  }
+  .body[data-coronal="true"] > .canvasColumn,
+  .body[data-bone="true"] > .canvasColumn { grid-row: 1; }
+  .boneDock { grid-row: 2; border-inline-start: 0; border-block-start: 1px solid var(--pw-line); }
+}
+@media (max-width: 767px) {
+  .dockPrimary, .dockFooter { gap: 4px; padding: 4px 6px; }
+  .dockPrimary .button, .dockFooter .button { min-height: 40px; padding: 5px 7px; font-size: 11px; }
+  .dockPrimary .canvasImageMode button { min-height: 40px; font-size: 11px; }
+  .dockPrimary .canvasTka3DAction { flex: 1 1 auto; gap: 4px; }
+  .dockPrimary .canvasTka3DAction .button { flex: 1 1 auto; }
+  .canvasDock .planningStartCard header { flex-basis: 100%; }
+  .canvasDock .planningStartCard .startSideButtons button,
+  .canvasDock .planningStartCard .startPrimaryAction { min-height: 40px; }
+  .canvasDockBottom .viewTools > span { display: none; }
+  .canvasDockBottom .viewTools > button { min-width: 38px; min-height: 40px; }
+  .dockLayerList, .dockDetails { max-height: min(32dvh, 260px); }
+  .dockDetails .analysisResultRail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .boneDock > .bonePanel { --bone-control: 42px; }
+}
+.dockFooter .dockResultAction[data-highlight="true"] {
+  color: #925b06;
+  background: #fff4ce;
+  border-color: #e2bb53;
+  font-weight: 750;
+}
+.workspace[data-dark="true"] .dockFooter .dockResultAction[data-highlight="true"] {
+  color: #facc15;
+  background: #35280c;
+  border-color: #a16207;
+}
+@media (max-width: 767px) {
+  .dockPrimary .canvasTka3DAction { display: contents; }
+  .dockPrimary .canvasTka3DAction .button { flex: 0 0 auto; }
+  .dockPrimary .canvasImageMode button { padding-inline: 6px; }
+  .dockPrimary .button { padding-inline: 6px; }
+}
+
+.dockBendControls .bendCanvasToolbar {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dockBendControls .bendCanvasLauncher {
+  width: auto;
+  min-width: 44px;
+  min-height: 40px;
+  height: auto;
+  display: flex;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.dockBendControls .bendCanvasLauncher::after { content: "Bend"; font-size: 11px; }
+.dockBendControls .bendCanvasPanel { flex: 1 1 165px; min-width: 0; box-shadow: none; }
+.dockBendControls .bendCanvasPanel button { min-height: 38px; }
+.dockBendControls .bendCanvasPanel input { min-width: 0; flex: 1; }

@@ -87,3 +87,18 @@ test("screenToImagePoint accounts for the element's offset position on the page"
   assert.equal(point.x, 0);
   assert.equal(point.y, 0);
 });
+
+test("docked panel resizing keeps a fitted radiograph visible and preserves manual zoom", async () => {
+  const { reframePlanningViewport } = await import("../src/lib/xray/geometryUtils.js");
+  const previous = { width: 400, height: 600 };
+  const next = { width: 400, height: 300 };
+  const image = { width: 200, height: 400 };
+  const fitted = reframePlanningViewport({ x: 100, y: 100, scale: 1 }, previous, next, image);
+  assert.equal(fitted.scale, 0.66);
+  assert.equal(fitted.x, 134);
+  assert.equal(fitted.y, 18);
+  const zoomed = reframePlanningViewport({ x: -20, y: -30, scale: 2 }, previous, next, image);
+  assert.equal(zoomed.scale, 2);
+  assert.equal(zoomed.x, -20);
+  assert.equal(zoomed.y, -180);
+});

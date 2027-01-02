@@ -1,5 +1,6 @@
 "use client";
 
+import { PRACTICE_IMAGES } from "@/lib/xray/practiceImages";
 import BonePanel, { useBonePointer } from "../app/simple/BonePanel";
 import { initialPlan, withResectionReference, withResectionDisplay } from "../lib/hka/boneResection.mjs";
 import { boneOverlay, boneResectionBands } from "../lib/hka/boneOverlay.mjs";
@@ -284,6 +285,7 @@ import {
 import {
   clamp,
   normalizeViewportState,
+  reframePlanningViewport,
   withViewportPanAliases,
   isFinitePoint,
   normalizeRect,
@@ -475,7 +477,7 @@ function isThaModelLayer(layer) {
     Boolean(getThaFemoralItem(layer?.implantLibraryItemId));
 }
 
-const PRACTICE_IMAGE_NAME = "Latihan AP Lutut Kiri";
+
 
 const IDLE_TUTORIAL_DELAY_MS = 120000;
 const MIN_SCALE = 0.1;
@@ -1099,6 +1101,7 @@ export default function XrayCalibrationWorkspace({
   const measureLegendPreferenceLoadedRef = useRef(false);
   const snapModifierPressedRef = useRef(false);
   const autoFitSignatureRef = useRef("");
+  const previousPlanningViewportRef = useRef(null);
   const physicalTemplateScaleSignatureRef = useRef("");
   const simpleMobileViewportRef = useRef(false);
   const mobilePrecisionPreviousViewRef = useRef(null);
@@ -8391,6 +8394,8 @@ export default function XrayCalibrationWorkspace({
   useEffect(() => {
     if (!image || !viewport.width || !viewport.height) return;
 
+    const previousViewport = previousPlanningViewportRef.current;
+    previousPlanningViewportRef.current = viewport;
     const nextSignature = [
       image?.src || mainImageSrc || imageName || "image",
       modelWidth,
@@ -8408,11 +8413,13 @@ export default function XrayCalibrationWorkspace({
       return;
     }
 
-    setView((prev) =>
-      clampViewToViewport(prev, {
-        relaxed: isSimpleMobileViewport,
-      }),
-    );
+    setView((prev) => {
+      const nextView = isPlanningLayout && previousViewport &&
+        (previousViewport.width !== viewport.width || previousViewport.height !== viewport.height)
+        ? reframePlanningViewport(prev, previousViewport, viewport, orientedSize, CANVAS_EDGE_SAFE_INSET)
+        : prev;
+      return clampViewToViewport(nextView, { relaxed: isSimpleMobileViewport });
+    });
   }, [
     clampViewToViewport,
     fitImageToViewport,
@@ -8421,6 +8428,8 @@ export default function XrayCalibrationWorkspace({
     mainImageSrc,
     modelHeight,
     modelWidth,
+    orientedSize,
+    isPlanningLayout,
     viewport.height,
     viewport.width,
   ]);
@@ -28558,55 +28567,30 @@ export default function XrayCalibrationWorkspace({
       : `Grup “${group.name}” ditampilkan.`);
   };
 
-  const openPracticeImage = async () => {
+  const openPracticeImage = async (sampleId = "ap-left") => {
     if (image || practiceImageLoadingRef.current) return;
+    const sample = PRACTICE_IMAGES.find((item) => item.id === sampleId);
+    if (!sample) return;
     const revision = mainImageRevisionRef.current;
     practiceImageLoadingRef.current = true;
     setPracticeImageLoading(true);
     try {
-      const illustration = await loadImageFromSrc("/tka/ap-view-kiri.svg");
+      const nextImage = await loadImageFromSrc(sample.src);
       if (revision !== mainImageRevisionRef.current) return;
-      const canvas = document.createElement("canvas");
-      canvas.width = 480;
-      canvas.height = 800;
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Kanvas tidak tersedia.");
-      context.fillStyle = "#18222c";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      const height = 700;
-      const width = illustration.naturalWidth * height / illustration.naturalHeight;
-      context.drawImage(illustration, (canvas.width - width) / 2, 54, width, height);
-      context.fillStyle = "#e2e8f0";
-      context.font = "bold 18px sans-serif";
-      context.fillText("LATIHAN · AP LUTUT KIRI", 22, 34);
-      context.font = "14px sans-serif";
-      context.fillText("Gambar ilustrasi", 22, 782);
-      context.fillText("13 cm", 402, 269);
-      context.strokeStyle = "#e2e8f0";
-      context.lineWidth = 2;
-      context.beginPath();
-      context.moveTo(416, 280);
-      context.lineTo(416, 410);
-      context.moveTo(407, 280);
-      context.lineTo(425, 280);
-      context.moveTo(407, 410);
-      context.lineTo(425, 410);
-      context.stroke();
-
-      const src = canvas.toDataURL("image/png");
-      const nextImage = await loadImageFromSrc(src);
-      if (revision !== mainImageRevisionRef.current) return;
-      if (!applyMainImageToWorkspace({ nextImage, nextImageName: PRACTICE_IMAGE_NAME })) return;
-      setMainImageSrc(src);
-      setHasTemporaryMainImage(true);
-      void saveImageToIDB(src,PRACTICE_IMAGE_NAME);
+      if (!applyMainImageToWorkspace({ nextImage, nextImageName: sample.name })) return;
+      mainImageFileRef.current = null;
+      setMainImageSrc(sample.src);
+      setHasTemporaryMainImage(false);
       setPlanningProcedure("tka");
       setPlanningSessions((current) => ({
         ...current,
-        tka: { ...current.tka, tkaImageMode: "ap" },
+        tka: { ...current.tka, tkaImageMode: sample.mode, side: sample.side },
       }));
+      setCanvasAnatomySide(sample.side);
+      setHkaSide(sample.side);
+      setValgusCutSide(sample.side === "left" ? "Left" : "Right");
       prepareSimpleWorkspaceAfterUpload();
-      setNotice("Contoh latihan dimuat. Pilih sisi kiri, lalu gunakan acuan 13 cm di gambar.");
+      setNotice("Contoh X-ray dimuat. Sudut dapat diukur langsung; kalibrasi diperlukan untuk hasil dalam mm.");
     } catch {
       setNotice("Contoh gagal dimuat. Coba lagi.");
     } finally {
@@ -29119,8 +29103,47 @@ export default function XrayCalibrationWorkspace({
   const tkaRingVisible = canvasTkaCenter && canvasTkaCenter.x >= 0 && canvasTkaCenter.x <= viewport.width &&
     canvasTkaCenter.y >= 0 && canvasTkaCenter.y <= viewport.height;
 
+  const layerBendControls = selectedCutLayer &&
+                  isWarpableImageLayer(selectedCutLayer) &&
+                  !isEditableMaskLayer(selectedCutLayer) &&
+                  !mobileCanvasFocusMode && (
+                    <div className={planningStyles.bendCanvasToolbar}>
+                      <button type="button" className={planningStyles.bendCanvasLauncher}
+                        title="Bend Implan" aria-label="Bend Implan" aria-expanded={simpleLayerBendOpen}
+                        data-active={isImplantWarpEnabled(selectedCutLayer)}
+                        onClick={() => setSimpleLayerBendOpen((value) => !value)}>
+                        <Spline size={17} aria-hidden="true" />
+                      </button>
+                      {simpleLayerBendOpen && (
+                        <div className={planningStyles.bendCanvasPanel} role="group" aria-label="Kontrol Bend Implan">
+                          <div>
+                            <button type="button" onClick={isImplantWarpEnabled(selectedCutLayer)
+                              ? resetImplantWarpForSelectedLayer : enableImplantWarpForSelectedLayer}>
+                              {isImplantWarpEnabled(selectedCutLayer) ? "Matikan" : "Aktifkan"}
+                            </button>
+                            <button type="button" onClick={addImplantWarpAnchor}
+                              disabled={!isImplantWarpEnabled(selectedCutLayer)}>+ Titik</button>
+                            <button type="button" onClick={deleteImplantWarpAnchor}
+                              disabled={!isImplantWarpEnabled(selectedCutLayer) || selectedFreeLinePointIndex === null ||
+                                getImplantWarpAnchors(selectedCutLayer).length <= 2}>Hapus</button>
+                          </div>
+                          <label>
+                            <input type="range" min={0} max={160} step={1}
+                              disabled={!isImplantWarpEnabled(selectedCutLayer)}
+                              value={Math.round(Number(selectedCutLayer.implantWarp?.strength ?? 0.9) * 100)}
+                              onChange={(event) => updateImplantWarpStrength(Number(event.target.value) / 100)}
+                              aria-label="Kekuatan bend implant" />
+                            <output>{Math.round(Number(selectedCutLayer.implantWarp?.strength ?? 0.9) * 100)}%</output>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  );
+
   const planningActions = {
     openPracticeImage,
+    clearMeasurementDraft: clearActiveMeasurementDraft,
+    hasMeasurementDraft: hasActiveMeasurementDraft,
     applyTkaModel,
     tkaModelBusy,
     tkaOrientationDraft,
@@ -46797,6 +46820,7 @@ export default function XrayCalibrationWorkspace({
           className={`advanced-canvas-stage order-1 flex min-h-0 flex-col overflow-hidden p-0 lg:order-2 lg:p-1 ${SOFT_PANEL_CLASS}`}
         >
           <PlanningWorkspace
+            layerBendControls={layerBendControls}
             openBone={() => { if(coronalOpen) persistPlannerArtifacts("coronal"); coronal.close(); handleToolChange("pan"); setSelectedCutLayerId(null); setSelectedCutLayerExtraIds([]); setBoneTab("Setup"); }}
             openCoronal={openCoronalPlanner}
             coronalActive={coronalOpen}
@@ -46827,7 +46851,7 @@ export default function XrayCalibrationWorkspace({
             onSession={updatePlanningSession}
             measurements={planningMeasurements}
             imageName={imageName}
-            practiceImage={imageName === PRACTICE_IMAGE_NAME}
+            practiceImage={PRACTICE_IMAGES.find((sample) => sample.src === mainImageSrc || sample.name === imageName) || null}
             practiceImageLoading={practiceImageLoading}
             hasImage={Boolean(image)}
             calibrated={hasCalibration}
@@ -47877,7 +47901,7 @@ export default function XrayCalibrationWorkspace({
                   overscrollBehavior: "none",
                 }}
               >
-                {selectedCutLayer &&
+                {!isPlanningLayout && selectedCutLayer &&
                 selectedLayerToolbarAnchor &&
                 !canvasTkaLayer &&
                 !(isPlanningLayout && planningProcedure === "hip" && isThaModelLayer(selectedCutLayer)) &&
@@ -51702,6 +51726,9 @@ export default function XrayCalibrationWorkspace({
                           : undefined
                       }
                       data-mobj=""
+                      role="dialog"
+                      aria-label="Pengaturan objek"
+                      aria-modal="false"
                       className={`pointer-events-auto z-40 touch-pan-y overscroll-contain overflow-y-auto backdrop-blur-none ${
                         isMobileViewport && !selectedCutLayer && selectedLine
                           ? "fixed right-2 left-2 mx-auto max-h-[min(26dvh,220px)] w-auto max-w-[360px] rounded-[16px] p-1.5"
@@ -53397,6 +53424,7 @@ export default function XrayCalibrationWorkspace({
 
                 <AnimatePresence>
                   {isSimpleUiMode &&
+                  !isPlanningLayout &&
                   isMobileViewport &&
                   !simpleMobilePanel &&
                   !mobileCanvasFocusMode &&
@@ -54509,42 +54537,7 @@ export default function XrayCalibrationWorkspace({
                     />
                   )}
 
-                {selectedCutLayer &&
-                  isWarpableImageLayer(selectedCutLayer) &&
-                  !isEditableMaskLayer(selectedCutLayer) &&
-                  !mobileCanvasFocusMode && (
-                    <div className={planningStyles.bendCanvasToolbar}>
-                      <button type="button" className={planningStyles.bendCanvasLauncher}
-                        title="Bend Implan" aria-label="Bend Implan" aria-expanded={simpleLayerBendOpen}
-                        data-active={isImplantWarpEnabled(selectedCutLayer)}
-                        onClick={() => setSimpleLayerBendOpen((value) => !value)}>
-                        <Spline size={17} aria-hidden="true" />
-                      </button>
-                      {simpleLayerBendOpen && (
-                        <div className={planningStyles.bendCanvasPanel} role="group" aria-label="Kontrol Bend Implan">
-                          <div>
-                            <button type="button" onClick={isImplantWarpEnabled(selectedCutLayer)
-                              ? resetImplantWarpForSelectedLayer : enableImplantWarpForSelectedLayer}>
-                              {isImplantWarpEnabled(selectedCutLayer) ? "Matikan" : "Aktifkan"}
-                            </button>
-                            <button type="button" onClick={addImplantWarpAnchor}
-                              disabled={!isImplantWarpEnabled(selectedCutLayer)}>+ Titik</button>
-                            <button type="button" onClick={deleteImplantWarpAnchor}
-                              disabled={!isImplantWarpEnabled(selectedCutLayer) || selectedFreeLinePointIndex === null ||
-                                getImplantWarpAnchors(selectedCutLayer).length <= 2}>Hapus</button>
-                          </div>
-                          <label>
-                            <input type="range" min={0} max={160} step={1}
-                              disabled={!isImplantWarpEnabled(selectedCutLayer)}
-                              value={Math.round(Number(selectedCutLayer.implantWarp?.strength ?? 0.9) * 100)}
-                              onChange={(event) => updateImplantWarpStrength(Number(event.target.value) / 100)}
-                              aria-label="Kekuatan bend implant" />
-                            <output>{Math.round(Number(selectedCutLayer.implantWarp?.strength ?? 0.9) * 100)}%</output>
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                {!isPlanningLayout && layerBendControls}
 
                 {/* ── Free Warp floating toolbar ──────────────────────────────────── */}
                 {selectedCutLayer && isEditableMaskLayer(selectedCutLayer) && (

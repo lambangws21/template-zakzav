@@ -72,73 +72,29 @@ export function demo(mode:Mode,medialLeft=true):{frame:Frame;points:Landmarks;kn
  return {frame,points,knownMm:50};
 }
 
-/** Educational points registered to the licensed radiographs, in source-image pixels. */
-type GuideCoordinates = Partial<Record<Key, readonly [number, number]>>;
-type GuideRadiograph = {
-  src: string;
-  width: number;
-  height: number;
-  sourceUrl: string;
-  credit: string;
-  licenseUrl: string;
-  license: string;
-  points: GuideCoordinates;
-};
-
-const AP_GUIDES: Record<"L" | "R", GuideRadiograph> = {
+/** Registered to the local 1024×1536 anatomical illustration, never to a patient image. */
+const GUIDE_CORTEX = {
   L: {
-    src: "/images/guides/coronal/knee-ap-left.jpg", width: 800, height: 1003,
-    sourceUrl: "https://commons.wikimedia.org/wiki/File:Knee_Front_X-ray.jpg",
-    credit: "Stefan de Konink", license: "CC0", licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-    points: {
-      fProxM:[326,90], fProxL:[456,90], fMidM:[314,190], fMidL:[457,190], fDistM:[298,280], fDistL:[467,280],
-      fMed:[284,542], fLat:[466,536], tMed:[278,555], tLat:[484,550],
-      tProxM:[301,725], tProxL:[463,725], tMidM:[317,820], tMidL:[443,820], tDistM:[326,910], tDistL:[426,910],
-    },
+    fProxM:[538,500],fProxL:[583,500],fMidM:[530,575],fMidL:[580,575],fDistM:[519,650],fDistL:[579,650],
+    tProxM:[521,930],tProxL:[572,930],tMidM:[522,1025],tMidL:[566,1025],tDistM:[523,1120],tDistL:[562,1120],
+    fMed:[494,800],fLat:[591,800],tMed:[501,817],tLat:[592,815],
+    hip:[512,227],knee:[548,802],ankle:[536,1450],
   },
   R: {
-    src: "/images/guides/coronal/knee-ap-right.jpg", width: 1067, height: 1913,
-    sourceUrl: "https://commons.wikimedia.org/wiki/File:X-ray_of_a_normal_knee_by_anteroposterior_projection.jpg",
-    credit: "Mikael Häggström", license: "CC0", licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-    points: {
-      fProxM:[722,130], fProxL:[328,130], fMidM:[750,260], fMidL:[320,260], fDistM:[787,395], fDistL:[302,395],
-      fMed:[720,954], fLat:[280,934], tMed:[728,1009], tLat:[270,989],
-      tProxM:[711,1430], tProxL:[330,1430], tMidM:[678,1630], tMidL:[385,1630], tDistM:[665,1800], tDistL:[396,1800],
-    },
+    fProxM:[518,500],fProxL:[467,500],fMidM:[528,575],fMidL:[474,575],fDistM:[542,650],fDistL:[478,650],
+    tProxM:[542,930],tProxL:[499,930],tMidM:[545,1025],tMidL:[505,1025],tDistM:[550,1120],tDistL:[509,1120],
+    fMed:[553,777],fLat:[479,777],tMed:[553,793],tLat:[480,793],
+    hip:[522,209],knee:[518,784],ankle:[540,1403],
   },
-};
+} as const;
 
-const LONG_GUIDE = {
-  src: "/images/guides/coronal/long-leg.jpg", width: 548, height: 1542,
-  sourceUrl: "https://pmc.ncbi.nlm.nih.gov/articles/PMC8079331/",
-  credit: "Bini et al. (2021), Fig. S1", license: "CC BY 4.0", licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
-};
-const LONG_POINTS: Record<"L" | "R", GuideCoordinates> = {
-  L: {
-    fProxM:[424,480], fProxL:[463,480], fMidM:[402,620], fMidL:[444,620], fDistM:[379,770], fDistL:[430,770],
-    fMed:[356,909], fLat:[425,907], tMed:[353,921], tLat:[424,920],
-    tProxM:[357,1050], tProxL:[403,1050], tMidM:[345,1200], tMidL:[391,1200], tDistM:[323,1350], tDistL:[366,1350],
-    hip:[417,289], knee:[390,913], ankle:[333,1468],
-  },
-  R: {
-    fProxM:[145,480], fProxL:[107,480], fMidM:[158,620], fMidL:[121,620], fDistM:[174,770], fDistL:[130,770],
-    fMed:[193,912], fLat:[125,911], tMed:[190,923], tLat:[119,922],
-    tProxM:[184,1050], tProxL:[135,1050], tMidM:[185,1200], tMidL:[144,1200], tDistM:[201,1350], tDistL:[159,1350],
-    hip:[142,289], knee:[160,915], ankle:[200,1470],
-  },
-};
-
-export function coronalGuideImage(mode: Mode, side: "L" | "R"): GuideRadiograph {
-  return mode === "ap" ? AP_GUIDES[side] : { ...LONG_GUIDE, points: LONG_POINTS[side] };
-}
-
-export function coronalGuidePoint(key: Key, side: "L" | "R", medialLeft: boolean, mode: Mode = "long"): Point | undefined {
-  const { points, width } = coronalGuideImage(mode, side);
-  let coordinate = points[key];
+export function coronalGuidePoint(key:Key,side:"L"|"R",medialLeft:boolean):Point|undefined {
+  const points = GUIDE_CORTEX[side];
+  let coordinate = points[key as keyof typeof points] as readonly [number,number] | undefined;
   if (!coordinate && /^(f|t)(Prox|Mid|Dist)$/.test(key)) {
-    const med = points[(key + "M") as Key], lat = points[(key + "L") as Key];
-    if (med && lat) coordinate = [(med[0]+lat[0])/2, (med[1]+lat[1])/2];
+    const med=points[(key+"M") as keyof typeof points],lat=points[(key+"L") as keyof typeof points];
+    if(med&&lat) coordinate=[(med[0]+lat[0])/2,(med[1]+lat[1])/2];
   }
-  if (!coordinate) return undefined;
-  return { x: medialLeft === (side === "L") ? coordinate[0] : width-coordinate[0], y: coordinate[1] };
+  if(!coordinate)return undefined;
+  return {x:medialLeft===(side==="L")?coordinate[0]:1024-coordinate[0],y:coordinate[1]};
 }

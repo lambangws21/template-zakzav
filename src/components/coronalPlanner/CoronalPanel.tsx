@@ -1156,7 +1156,7 @@ export default function CoronalPanel({
           {d?.orientationConfirmed && (
             <button
               type="button"
-              className={button + " !min-h-8 !px-1.5 text-xs"}
+              className={button + " !px-1.5 text-xs"}
               title={
                 side +
                 ", medial di " +
@@ -1172,7 +1172,7 @@ export default function CoronalPanel({
           <button
             type="button"
             data-coronal-expand
-            className={button + " !min-h-8 !px-1.5"}
+            className={button + " !px-1.5"}
             aria-label={expanded ? "Perkecil panel" : "Perbesar panel"}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
@@ -1182,8 +1182,7 @@ export default function CoronalPanel({
           <button
             type="button"
             className={
-              button +
-              " flex !min-h-8 items-center justify-center gap-1 !px-1.5 text-xs"
+              button + " flex items-center justify-center gap-1 !px-1.5 text-xs"
             }
             aria-label="Tutup"
             onClick={c.close}
